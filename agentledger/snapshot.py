@@ -1,0 +1,447 @@
+"""Read-only, bounded Git workspace observation for AgentLedger.
+
+The collector never fetches, writes refs, runs hooks, or intentionally updates
+Git's index. It disables optional index locking and fsmonitor for every Git
+invocation. Output is a workspace observation, not a backup or attestation.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+VERSION = "0.2.0"
+SCHEMA_VERSION = "0.2.0"
+DEFAULT_MAX_PATHS = 50
+DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024
+MAX_BRANCHES = 200
+MAX_WORKTREES = 50
+
+
+class GitError(RuntimeError):
+    pass
+
+
+def _decode(value: bytes) -> str:
+    """Decode Git path/ref bytes losslessly for round-tripping through JSON.
+
+    Uses UTF-8 with surrogateescape so that invalid bytes (for example
+    non-UTF-8 filenames on POSIX) are preserved as surrogate code points and
+    can be round-tripped back to the original bytes with os.fsencode. This
+    works identically on POSIX and Windows; os.fsdecode alone would raise
+    UnicodeDecodeError on Windows for bytes that are not valid UTF-8.
+    """
+    return value.decode("utf-8", errors="surrogateescape")
+
+
+def git(
+    args: list[str],
+    cwd: str | bytes | Path | None = None,
+    *,
+    check: bool = True,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run Git with optional index writes and repository fsmonitor disabled."""
+    command = [
+        "git",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+        *args,
+    ]
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_PAGER"] = "cat"
+    result = subprocess.run(
+        command,
+        cwd=os.fspath(cwd) if cwd is not None else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        # Git stderr can contain absolute local paths; keep default error output
+        # useful without leaking repository/worktree locations.
+        raise GitError(f"Git command failed (exit {result.returncode})")
+    return result
+
+
+def _parse_header(record: bytes, branch: dict[str, str | None]) -> None:
+    key, separator, value = record[2:].partition(b" ")
+    if not separator:
+        return
+    name = _decode(key)
+    if name.startswith("branch."):
+        name = name[len("branch."):]
+    branch[name] = _decode(value) or None
+
+
+def parse_porcelain_v2(output: bytes | str) -> dict[str, Any]:
+    """Parse `git status --porcelain=v2 -z` without lossy path splitting."""
+    raw = output if isinstance(output, bytes) else os.fsencode(output)
+    records = raw.split(b"\0")
+    branch: dict[str, str | None] = {}
+    changes: list[dict[str, str]] = []
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if not record:
+            continue
+        if record.startswith(b"# "):
+            _parse_header(record, branch)
+            continue
+        if record.startswith(b"? "):
+            changes.append({"kind": "untracked", "xy": "??", "path": _decode(record[2:])})
+            continue
+        if record.startswith(b"! "):
+            changes.append({"kind": "ignored", "xy": "!!", "path": _decode(record[2:])})
+            continue
+        if record.startswith(b"1 "):
+            parts = record.split(b" ", 8)
+            if len(parts) == 9:
+                changes.append({"kind": "ordinary", "xy": _decode(parts[1]), "path": _decode(parts[8])})
+            continue
+        if record.startswith(b"2 "):
+            parts = record.split(b" ", 9)
+            if len(parts) == 10:
+                original = records[index] if index < len(records) else b""
+                index += 1
+                changes.append({
+                    "kind": "renamed_or_copied",
+                    "xy": _decode(parts[1]),
+                    "path": _decode(parts[9]),
+                    "orig_path": _decode(original),
+                })
+            continue
+        if record.startswith(b"u "):
+            parts = record.split(b" ", 10)
+            if len(parts) == 11:
+                changes.append({"kind": "unmerged", "xy": _decode(parts[1]), "path": _decode(parts[10])})
+    return {"branch": branch, "changes": changes}
+
+
+def _status_summary(
+    worktree_path: str,
+    *,
+    max_paths: int | None,
+) -> dict[str, Any]:
+    result = git([
+        "-C", worktree_path,
+        "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z",
+    ], check=False)
+    if result.returncode != 0:
+        return {
+            "status_collected": False,
+            "status_error": f"git status failed (exit {result.returncode})",
+        }
+
+    parsed = parse_porcelain_v2(result.stdout)
+    changes = parsed["changes"]
+    relevant = [item for item in changes if item["kind"] != "ignored"]
+    staged_count = sum(1 for item in relevant if item["kind"] not in {"untracked"} and item.get("xy", "..")[0] not in {"." , "?"})
+    unstaged_count = sum(1 for item in relevant if item["kind"] not in {"untracked"} and item.get("xy", "..")[1] not in {".", "?"})
+    untracked_count = sum(1 for item in relevant if item["kind"] == "untracked")
+    selected = relevant if max_paths is None else relevant[:max_paths]
+    return {
+        "status_collected": True,
+        "status_headers": parsed["branch"],
+        "changes": selected,
+        "change_counts": {
+            "total": len(relevant),
+            "staged": staged_count,
+            "unstaged": unstaged_count,
+            "untracked": untracked_count,
+        },
+        "changes_truncated": len(selected) < len(relevant),
+    }
+
+
+def _worktree_records(repo_root: str) -> list[dict[str, Any]]:
+    result = git(["worktree", "list", "--porcelain", "-z"], repo_root)
+    entries: list[dict[str, Any]] = []
+    current: dict[str, Any] = {}
+    for token in result.stdout.split(b"\0"):
+        if not token:
+            if current:
+                entries.append(current)
+                current = {}
+            continue
+        key, separator, value = token.partition(b" ")
+        if key == b"worktree":
+            current["_path"] = _decode(value)
+        elif key == b"HEAD":
+            current["head"] = _decode(value)
+        elif key == b"branch":
+            branch = _decode(value)
+            current["branch"] = branch.removeprefix("refs/heads/")
+        elif key == b"locked":
+            current["locked"] = True
+            if separator:
+                current["locked_reason"] = _decode(value)
+        elif key in {b"detached", b"bare", b"prunable"}:
+            current[_decode(key)] = True
+    if current:
+        entries.append(current)
+    return entries
+
+
+def _branch_inventory(repo_root: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    result = git([
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)%09%(upstream)%09%(upstream:track)",
+        "refs/heads",
+    ], repo_root)
+    branches: list[dict[str, Any]] = []
+    all_lines = [line for line in result.stdout.splitlines() if line]
+    for line in all_lines[:MAX_BRANCHES]:
+        parts = line.split(b"\t")
+        if len(parts) < 4:
+            continue
+        full_ref, commit_b, upstream_b, tracking_b = parts[:4]
+        full_ref_s = _decode(full_ref)
+        name = full_ref_s.removeprefix("refs/heads/")
+        commit = _decode(commit_b)
+        upstream = _decode(upstream_b) or None
+        tracking = _decode(tracking_b) or None
+        has_upstream = upstream is not None
+        upstream_gone = False
+        ahead = behind = None
+        if upstream:
+            exists = git(["show-ref", "--verify", "--quiet", upstream], repo_root, check=False)
+            upstream_gone = exists.returncode != 0
+            if not upstream_gone:
+                counts = git(["rev-list", "--left-right", "--count", full_ref_s + "..." + upstream], repo_root, check=False)
+                if counts.returncode == 0:
+                    values = counts.stdout.strip().split()
+                    if len(values) == 2:
+                        ahead, behind = int(values[0]), int(values[1])
+        local_only = git(["rev-list", "--count", full_ref_s, "--not", "--remotes"], repo_root, check=False)
+        local_only_count = int(local_only.stdout.strip() or b"0") if local_only.returncode == 0 else None
+        branches.append({
+            "name": name,
+            "head": commit,
+            "upstream": upstream,
+            "has_upstream": has_upstream,
+            "upstream_gone": upstream_gone,
+            "ahead_of_upstream": ahead,
+            "behind_upstream": behind,
+            "local_only_commits": local_only_count,
+            "tracking_summary": tracking,
+        })
+
+    total = git(["rev-list", "--count", "--branches", "--not", "--remotes"], repo_root, check=False)
+    total_count = int(total.stdout.strip() or b"0") if total.returncode == 0 else None
+    return branches, {
+        "total": len(all_lines),
+        "included": len(branches),
+        "truncated": len(all_lines) > len(branches),
+        "local_only_commits_across_local_branches": total_count,
+        "local_only_basis": "commits reachable from local branch refs and no locally available refs/remotes/* ref",
+    }
+
+
+def _git_version() -> str | None:
+    result = git(["--version"], check=False)
+    return result.stdout.decode(errors="replace").strip() if result.returncode == 0 else None
+
+
+def _path_id(path: str) -> str:
+    return hashlib.sha256(os.fsencode(os.path.normcase(os.path.abspath(path)))).hexdigest()[:12]
+
+
+def collect_snapshot(
+    path: str | Path = ".",
+    *,
+    max_paths: int | None = DEFAULT_MAX_PATHS,
+    include_absolute_paths: bool = False,
+) -> dict[str, Any]:
+    requested = os.fspath(path)
+    bare = git(["-C", requested, "rev-parse", "--is-bare-repository"], check=False)
+    if bare.returncode != 0:
+        raise GitError("not a Git repository or repository is unavailable")
+    if bare.stdout.strip() == b"true":
+        raise GitError("bare repositories are not supported for workspace snapshots")
+
+    root_result = git(["-C", requested, "rev-parse", "--show-toplevel"])
+    repo_root = os.path.realpath(_decode(root_result.stdout.strip()))
+    common_result = git(["-C", repo_root, "rev-parse", "--git-common-dir"])
+    common_raw = _decode(common_result.stdout.strip())
+    common_dir = os.path.realpath(common_raw if os.path.isabs(common_raw) else os.path.join(repo_root, common_raw))
+
+    head_result = git(["-C", repo_root, "rev-parse", "--verify", "HEAD"], check=False)
+    head = _decode(head_result.stdout.strip()) if head_result.returncode == 0 else None
+    branch_result = git(["-C", repo_root, "branch", "--show-current"], check=False)
+    branch = _decode(branch_result.stdout.strip()) or None
+    remotes_result = git(["-C", repo_root, "remote"], check=False)
+    remotes = [_decode(line) for line in remotes_result.stdout.splitlines() if line]
+
+    worktrees_raw = _worktree_records(repo_root)
+    current_real = os.path.realpath(repo_root)
+    # Always include the invoking worktree, even when the inventory cap is hit.
+    current_raw = next((item for item in worktrees_raw if os.path.realpath(item.get("_path", "")) == current_real), None)
+    selected_worktrees = worktrees_raw[:MAX_WORKTREES]
+    if current_raw is not None and current_raw not in selected_worktrees:
+        selected_worktrees = worktrees_raw[: MAX_WORKTREES - 1] + [current_raw]
+    worktrees: list[dict[str, Any]] = []
+    current_worktree: dict[str, Any] | None = None
+    for item in selected_worktrees:
+        wt_path = item.pop("_path")
+        is_current = os.path.realpath(wt_path) == current_real
+        wt: dict[str, Any] = {
+            "worktree_id": _path_id(wt_path),
+            "is_current": is_current,
+            "head": item.get("head"),
+            "branch": item.get("branch"),
+            "detached": bool(item.get("detached", False)),
+            "locked": bool(item.get("locked", False)),
+            "prunable": bool(item.get("prunable", False)),
+        }
+        if include_absolute_paths:
+            wt["path"] = wt_path
+        if wt.get("prunable") or not os.path.isdir(wt_path):
+            wt.update({"status_collected": False, "status_error": "worktree is prunable or path is unavailable"})
+        else:
+            wt.update(_status_summary(wt_path, max_paths=max_paths))
+        worktrees.append(wt)
+        if is_current:
+            current_worktree = wt
+
+    if current_worktree is None:
+        current_worktree = {
+            "status_collected": False,
+            "status_error": "current worktree was not present in Git worktree inventory",
+            "changes": [],
+            "change_counts": {"total": 0, "staged": 0, "unstaged": 0, "untracked": 0},
+            "changes_truncated": False,
+        }
+
+    branches, branch_summary = _branch_inventory(repo_root)
+    stash_result = git(["-C", repo_root, "stash", "list", "--format=%H"], check=False)
+    stash_count = len([line for line in stash_result.stdout.splitlines() if line]) if stash_result.returncode == 0 else None
+
+    roots_result = git(["-C", repo_root, "rev-list", "--max-parents=0", "HEAD"], check=False) if head else None
+    root_commits = [_decode(line) for line in roots_result.stdout.splitlines() if line] if roots_result and roots_result.returncode == 0 else []
+    repository_id = hashlib.sha256("\n".join(sorted(root_commits)).encode("ascii")).hexdigest() if root_commits else None
+
+    snapshot: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "snapshot_id": str(uuid.uuid4()),
+        "observation": {
+            "kind": "observed",
+            "collector": "agentledger.snapshot",
+            "collector_version": VERSION,
+            "collected_at": datetime.now(timezone.utc).isoformat(),
+            "time_source": "system_clock",
+            "git_version": _git_version(),
+        },
+        "repository": {
+            "repository_id": repository_id,
+            "root_commits": root_commits,
+            "head": head,
+            "branch": branch,
+            "remotes": remotes,
+            "root": repo_root if include_absolute_paths else ".",
+            "git_common_dir": common_dir if include_absolute_paths else "not_disclosed",
+            "paths_redacted": not include_absolute_paths,
+        },
+        "worktrees": worktrees,
+        "worktree_inventory": {
+            "total": len(worktrees_raw),
+            "included": len(worktrees),
+            "truncated": len(worktrees_raw) > len(worktrees),
+        },
+        "branches": branches,
+        "branch_inventory": branch_summary,
+        "current_worktree": current_worktree,
+        "stashes": {"count": stash_count, "contents_included": False},
+        "limitations": [
+            "Remote-tracking refs are only locally available refs and may be stale; no fetch or network query was performed.",
+            "Commits classified as local-only are not reachable from locally available refs/remotes/* refs at collection time.",
+            "Ignored files are not inventoried.",
+            "Stash contents are not captured; only the stash count is recorded.",
+            "Other clones and worktrees outside this Git common directory are not visible.",
+            "A snapshot is an observation, not a backup or recovery artifact.",
+            "No file-content hashes or full-tree fingerprint are collected; content changes inside an already-dirty path may not be distinguishable from earlier changes.",
+            "A snapshot cannot identify which person or agent made a change.",
+            "Unsaved editor buffers and files outside the repository are not visible.",
+            "Submodule internals are not recursively inventoried.",
+            "Status is collected sequentially; concurrent workspace changes can make sections reflect slightly different moments.",
+        ],
+    }
+    return snapshot
+
+
+def _bounded_payload(snapshot: dict[str, Any], max_bytes: int, *, pretty: bool = False) -> tuple[str, bool]:
+    """Serialize within a byte budget, dropping detail but preserving totals."""
+    def encode() -> str:
+        return json.dumps(snapshot, ensure_ascii=True, indent=2 if pretty else None, separators=None if pretty else (",", ":"))
+
+    payload = encode()
+    if len(payload.encode("utf-8")) <= max_bytes:
+        return payload, False
+
+    # Reduce per-worktree path detail first, retaining exact total counts.
+    for wt in snapshot.get("worktrees", []):
+        changes = wt.get("changes")
+        if isinstance(changes, list) and changes:
+            wt["changes"] = []
+            wt["changes_truncated"] = True
+    snapshot["transport"] = {"truncated": True, "reason": "path detail omitted to meet output budget", "max_bytes": max_bytes}
+    payload = encode()
+    if len(payload.encode("utf-8")) <= max_bytes:
+        return payload, True
+
+    for key in ("branches", "worktrees"):
+        values = snapshot.get(key)
+        if isinstance(values, list) and values:
+            snapshot[key] = values[: min(10, len(values))]
+            if key == "branches":
+                snapshot.setdefault("branch_inventory", {})["truncated"] = True
+            else:
+                snapshot.setdefault("worktree_inventory", {})["truncated"] = True
+    payload = encode()
+    if len(payload.encode("utf-8")) > max_bytes:
+        # This should only occur for pathological metadata sizes. Never silently
+        # exceed the promised budget or emit a misleading partial JSON document.
+        raise GitError(f"snapshot metadata exceeds output budget of {max_bytes} bytes")
+    return payload, True
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Capture a bounded, read-only AgentLedger Git workspace snapshot.")
+    parser.add_argument("path", nargs="?", default=".", help="Repository path (default: current directory)")
+    parser.add_argument("--pretty", action="store_true", help="Indent JSON for readability (default is compact)")
+    parser.add_argument("--full", action="store_true", help="Include all changed paths; output is no longer paste-size bounded")
+    parser.add_argument("--include-absolute-paths", action="store_true", help="Include absolute repository and worktree paths (may expose usernames and local layout)")
+    parser.add_argument("--max-output-bytes", type=int, default=DEFAULT_MAX_OUTPUT_BYTES, help=f"Maximum default JSON output size (default: {DEFAULT_MAX_OUTPUT_BYTES})")
+    args = parser.parse_args(argv)
+    if args.max_output_bytes < 1024 and not args.full:
+        parser.error("--max-output-bytes must be at least 1024")
+    try:
+        snapshot = collect_snapshot(
+            args.path,
+            max_paths=None if args.full else DEFAULT_MAX_PATHS,
+            include_absolute_paths=args.include_absolute_paths,
+        )
+        if args.full:
+            payload = json.dumps(snapshot, ensure_ascii=True, indent=2 if args.pretty else None, separators=None if args.pretty else (",", ":"))
+        else:
+            payload, _ = _bounded_payload(snapshot, args.max_output_bytes, pretty=args.pretty)
+        print(payload)
+        return 0
+    except (GitError, OSError) as exc:
+        print(json.dumps({"kind": "error", "message": str(exc)}, ensure_ascii=True), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
