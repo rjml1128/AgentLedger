@@ -5,6 +5,8 @@
 **Implementation:** Snapshot collector 0.2.0, Python standard library.  
 **Decision status:** This report records implementation evidence and interim technical-lead selections. It does not approve Claude's review recommendations as product decisions and does not change AL-D001–AL-D005.
 
+> **Historical record (2026-11-26):** this report describes the 2026-11-25 collector hardening only and is not updated. Later code added content hashing (AL-TL006) and a task store and verifier (AL-TL007); statements below such as "no file-content hashes" and "15 tests" describe that earlier moment. Current state: `handoffs/LATEST_HANDOFF.md`.
+
 ## 1. Executive result
 
 The seven findings listed in the owner's instruction were **all reproduced against the original 0.1.0 bootstrap**. They are therefore marked **Confirmed**. The corresponding P0 fixes are implemented in 0.2.0 and covered by automated tests.

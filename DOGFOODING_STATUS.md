@@ -1,48 +1,49 @@
 # AgentLedger Dogfooding Status
 
-**Status:** Snapshot collector 0.2.0 implemented and locally tested; not yet validated on the owner's Windows environment or used for a real cross-model handoff.
+**Date:** 2026-11-26
+**Status:** Collector 0.2.0, task store, and mechanical verifier implemented and locally tested on Linux. Not yet validated by the technical lead on Windows or macOS, and not yet used for a real cross-model handoff.
 
 ## Current implementation
 
-- `agentledger.snapshot`: read-only Git workspace observation.
-- `scripts/agentledger-snapshot.py`: CLI entry point.
-- `tests/test_snapshot.py`: porcelain parser, Git integration, safety, branch/worktree, path, and output-cap tests.
-- `skills/agentledger/`: initial `resume`, `delegate`, and `verify` procedures.
+- `agentledger.snapshot`: read-only Git workspace observation with SHA-256 content hashes by default (AL-TL006).
+- `agentledger.store`, `agentledger.cli`: local task and evidence store outside the working tree (AL-TL007).
+- `agentledger.verify`: mechanical report-versus-snapshot verification; computes a ceiling, issues no verdict.
+- `scripts/agentledger-snapshot.py`, `scripts/agentledger.py`: entry points.
+- `skills/agentledger/`: `resume`, `delegate`, `verify` procedures; task, executor-prompt and executor-report templates.
 
-## Collector 0.2.0 changes
+## Collector 0.2.0 properties
 
-- Correct staged/unstaged/untracked classification.
+- Correct staged/unstaged/untracked classification; NUL-delimited porcelain v2 parsing keeps rename sources and unusual filenames.
 - Per-branch and repository-level local-only commit counts, qualified against locally available remote-tracking refs.
-- Status collection for linked worktrees in the same Git common directory.
-- Git invocation wrapper disables optional index locks and `core.fsmonitor`; diff-stat commands that refreshed the index were removed.
-- NUL-delimited porcelain v2 parsing preserves rename source paths and unusual filenames.
-- Default output is capped at 64 KiB, with at most 50 changed paths per worktree; `--full` opts out.
-- Absolute repository/worktree paths are omitted by default; relative changed paths and branch names remain visible.
-- Snapshot ID, Git version, root commit identity, and explicit collection limitations are included.
+- Status for linked worktrees in the same Git common directory.
+- Git invocations disable optional index locks and `core.fsmonitor`; no command refreshes the index.
+- Default output capped at 64 KiB with at most 50 changed paths per worktree; `--full` opts out.
+- Absolute paths omitted by default.
+- Content hashes: changed/untracked files, at most 2,000 per worktree, files over 20 MiB skipped, `--no-hash` to disable.
 
 ## Validation performed
 
-Environment: Python 3.13.5, Git 2.47.3, Linux.
+Technical-lead run on 2026-11-26. Environment: Python 3.13.18, Git 2.43.0, Linux, commit `bed733d`.
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 -m py_compile agentledger/snapshot.py scripts/agentledger-snapshot.py tests/test_snapshot.py
-python3 scripts/agentledger-snapshot.py --help
-python3 scripts/agentledger-snapshot.py /tmp
+python3 -m unittest discover -s tests
+AGENTLEDGER_SLOW_TESTS=1 python3 -m unittest tests.test_snapshot -v
+python3 -m agentledger --help
 ```
 
-The unit/integration suite contains 15 tests and passed in the recorded run. The non-repository CLI probe exited 2, emitted no stdout, and returned a JSON error on stderr. The suite includes a 30,000-untracked-file fixture and verifies that the default serialized output remains within 64 KiB.
+Results: 38 tests ran, all passed, 1 skipped by default (the 30,000-untracked-file bounded-output test). With `AGENTLEDGER_SLOW_TESTS=1` the 19 snapshot tests all passed, including that one. Per file: `test_snapshot` 19, `test_store` 6, `test_verify` 12, `test_entrypoints` 1.
+
+Earlier records reported 15 tests (collector hardening run) and, in the gap assessment, 16 passed and 1 skipped on Windows with Python 3.15 and Git 2.56. Those runs predate the store and verifier and have not been re-observed by the current technical lead.
 
 ## Important limits and outstanding validation
 
-- Windows/macOS and older Git versions have not been tested.
-- Very large real repositories and concurrent executor races have not been tested.
-- Collection is sequential and cannot guarantee a single atomic view while files are changing.
-- Other clones and worktrees outside the current Git common directory are invisible.
-- Ignored files, recursive submodule state, stash contents, file-content hashes, and full-tree fingerprints are not captured.
-- Path-level evidence cannot detect a content-only change inside a path that was already dirty at baseline.
-- Relative filenames and branch names can still disclose sensitive project information; inspect before sharing.
-- Snapshot output is not a backup or recovery artifact and does not attribute changes to an actor.
-- The skill packaging, report/prompt/state-card templates, and richer retry/interruption record structure remain incomplete.
+- Windows and macOS: not validated by the current technical lead. Older Git: not tested.
+- Very large real repositories, thousands of branches, many worktrees, and concurrent executor races: not tested.
+- Collection is sequential and not atomic. The store assumes a single writer per task.
+- No operation-in-progress detection (merge, rebase, cherry-pick, revert).
+- Other clones and worktrees outside the current Git common directory are invisible. Ignored files, submodule internals, stash contents and full-tree fingerprints are not captured.
+- Relative filenames, branch names, prompts, reports and content hashes can disclose sensitive information; inspect before sharing. Snapshots are not backups and do not attribute changes to an actor.
+- Report parsing in `verify` is heuristic; unrecognized formats yield `unable_to_verify`.
+- No real cross-model recovery test has been run, so no continuity claim is made.
 
-The five owner-approved decisions remain unchanged. See `decisions/DECISION_REGISTER.md` and `IMPLEMENTATION_REPORT_002.md` for the authorization record, interim technical-lead selections, reproduced review findings, and exact test results.
+The five owner-approved decisions remain unchanged. See `decisions/DECISION_REGISTER.md` and `IMPLEMENTATION_REPORT_002.md` (historical record of the collector hardening, not updated).

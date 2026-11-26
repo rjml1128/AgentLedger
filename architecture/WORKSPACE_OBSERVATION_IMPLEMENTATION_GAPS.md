@@ -7,6 +7,8 @@
 **Implementation baseline:** Snapshot collector 0.2.0 (`agentledger/snapshot.py`, 447 lines)  
 **Test baseline:** `tests/test_snapshot.py` (292 lines, 17 tests: 16 passed, 1 skipped on Windows)
 
+> **Update 2026-11-26 (technical-lead takeover):** the baseline above is outdated. At commit `bed733d`, `snapshot.py` is 535 lines, `tests/test_snapshot.py` has 19 tests, and the project also contains a task store (`store.py`), mechanical verifier (`verify.py`) and CLI (`cli.py`) with 19 more tests (38 in total; all pass on Linux, Python 3.13, Git 2.43). Content hashing (AL-TL006) and a local store (AL-TL007) exist, so the "no content hash" and "no persistence" rows below are partly out of date: a store persists tasks, snapshots and reports outside the working tree, but canonical storage (DEC-01 to DEC-03) is still undecided. Operation-in-progress detection is still not implemented. The rest of this document is unchanged.
+
 This document identifies what the current 0.2.0 implementation already does, partially does, and does not do relative to the Workspace Observation and Evidence Contract specification.
 
 **Separation of concerns:**
