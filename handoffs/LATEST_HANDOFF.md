@@ -35,7 +35,7 @@ The previous handoff, README and dogfooding status described a collector-only st
 
 ## Outstanding risks
 
-- Windows/macOS, older Git, very large real repositories, and concurrent executor races are not validated by the new technical lead. The gap assessment mentions an earlier Windows run (Python 3.15, Git 2.56); that is reported, not re-observed.
+- Windows: the full suite (38 tests) and a store round trip passed in an executor run on 2026-11-26 (AL-VAL-001: Python 3.15.0, Git 2.56.0.windows.2); reported by the executor, not observed by the technical lead. The suite takes about 57 s on Windows against about 3.5 s on Linux (cause not investigated). macOS, older Git, very large real repositories, and concurrent executor races are not validated.
 - Collection is sequential, so concurrent modification can make sections reflect different moments. The store assumes a single writer per task.
 - Operation-in-progress detection (merge, rebase, cherry-pick, revert) is not implemented; a snapshot taken mid-rebase is not flagged as such.
 - Snapshots, prompts, reports and exports can contain sensitive paths, branch names and content hashes. Nothing is scanned for secrets.
@@ -50,8 +50,8 @@ DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05
 ## Next recommended work
 
 1. Merge this reconciliation after owner review.
-2. Validate the full test suite and a store round trip on the owner's Windows environment, then macOS and an older Git.
+2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows; the unchanged-pre-existing-untracked case that produced false scope violations in the TASK-0001 verification.
 3. Implement operation-in-progress detection (contract domain 5).
-4. Run one real dogfooding handoff per `dogfooding/VALIDATION_PLAN.md` and record the result honestly, including failures.
+4. Close the dogfooding gaps listed in `dogfooding/RECORD_001_M1_TO_M31.md` (record prompts, actors and verdicts for every task) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
 
 Do not expand into a Rust CLI or hosted service without evidence that the interim approach is inadequate.
