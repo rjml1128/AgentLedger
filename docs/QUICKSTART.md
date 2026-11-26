@@ -45,6 +45,10 @@ python -m agentledger export TASK-0001
 python scripts/agentledger-snapshot.py --no-hash
 ```
 
+## Operations in progress
+
+Each worktree in a snapshot has `operation_in_progress`: `state` is `none`, `in_progress` (a merge, rebase, cherry-pick, revert, am or bisect is paused or running; see `operations`), `conflicts_only` (unmerged paths but no operation) or `unknown`. A snapshot taken in `in_progress` or `conflicts_only` state is not a clean baseline; resolve or abort the operation first.
+
 ## T0 (Chat-Only) Compatibility
 
 Every stored record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`) is a plain UTF-8 file that a user can paste or attach directly in a chat session without special tooling.
