@@ -23,6 +23,7 @@ from agentledger.store import (
     _utc_now,
     _write_atomic_bytes,
     _write_atomic_json,
+    decode_report_bytes,
     ensure_store,
 )
 
@@ -366,7 +367,7 @@ def verify_task(
     if report_path is None:
         raise StoreError(f"no report found for {task_id}; import a report first")
 
-    report_text = report_path.read_text(encoding="utf-8", errors="surrogateescape")
+    report_text = decode_report_bytes(report_path.read_bytes())
     parsed = parse_report(report_text)
 
     baseline_snap = _read_json(baseline_path) if baseline_path else None

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -289,6 +290,49 @@ class VerifyAndVerdictTests(unittest.TestCase):
         p2 = parse_report(md_bullets)
         self.assertTrue(p2["claims_parsed"])
         self.assertEqual(len(p2["claimed_files"]), 9)
+
+    def test_report_encoding_tolerance_and_invalid_bytes(self):
+        report_text = "## Files changed\n- modified: tests/a.py\n"
+        encodings = [
+            ("utf8.md", report_text.encode("utf-8")),
+            ("utf8bom.md", report_text.encode("utf-8-sig")),
+            ("utf16le.md", b"\xff\xfe" + report_text.encode("utf-16-le")),
+            ("utf16be.md", b"\xfe\xff" + report_text.encode("utf-16-be")),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            store = Path(tmp) / "store"
+            tid = _setup_task(repo, store, allowed=["tests/"])
+            (repo / "tests").mkdir(exist_ok=True)
+            (repo / "tests" / "a.py").write_text("x = 1\n", encoding="utf-8")
+            run_cli(["snapshot", "--repo", str(repo), "--store", str(store), "--task", tid, "--label", "end"])
+
+            for idx, (fname, raw_bytes) in enumerate(encodings, 1):
+                rep_file = Path(tmp) / fname
+                rep_file.write_bytes(raw_bytes)
+                expected_sha = hashlib.sha256(raw_bytes).hexdigest()
+
+                r_imp = run_cli(["report", "import", tid, "--repo", str(repo), "--store", str(store), "--file", str(rep_file), "--json"])
+                self.assertEqual(r_imp.returncode, 0, r_imp.stderr.decode(errors="replace"))
+                imp_data = json.loads(r_imp.stdout.decode("utf-8"))
+                self.assertEqual(imp_data["sha256"], expected_sha)
+                self.assertEqual(Path(imp_data["report_file"]).read_bytes(), raw_bytes)
+
+                r_ver = run_cli(["verify", tid, "--repo", str(repo), "--store", str(store), "--report", str(idx), "--json"])
+                self.assertEqual(r_ver.returncode, 0, r_ver.stderr.decode(errors="replace"))
+                ver_data = json.loads(r_ver.stdout.decode("utf-8"))
+                self.assertTrue(ver_data["claims_parsed"], f"failed for {fname}")
+                self.assertEqual(ver_data["claim_evaluations"][0]["path"], "tests/a.py")
+                self.assertEqual(ver_data["claim_evaluations"][0]["status"], "corroborated")
+
+            # Undecodable input must exit 2, no Traceback, and not be stored.
+            bad_file = Path(tmp) / "bad.bin"
+            bad_file.write_bytes(b"\x80\x81\xfe\xff\x00")
+            before_reports = sorted((store / "tasks" / tid / "reports").iterdir())
+            r_bad = run_cli(["report", "import", tid, "--repo", str(repo), "--store", str(store), "--file", str(bad_file)])
+            self.assertEqual(r_bad.returncode, 2)
+            self.assertNotIn("Traceback", r_bad.stderr.decode("utf-8", errors="replace"))
+            self.assertEqual(sorted((store / "tasks" / tid / "reports").iterdir()), before_reports)
 
     def test_committed_changes_between_baseline_and_end(self):
         with tempfile.TemporaryDirectory() as tmp:

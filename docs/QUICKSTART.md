@@ -24,7 +24,7 @@ python -m agentledger task dispatch TASK-0001 --state attempted --prompt 1 --exe
 # 4. Capture additional snapshots (baseline | checkpoint | end)
 python -m agentledger snapshot --task TASK-0001 --label end --note "After changes"
 
-# 5. Import an executor/human report verbatim (--file or --stdin)
+# 5. Import an executor/human report verbatim (--file or --stdin; UTF-8, UTF-8 BOM, UTF-16 LE/BE)
 python -m agentledger report import TASK-0001 --file report.md --executor worker-1
 
 # 6. Inspect task summary (with observed / reported / unknown provenance) or list tasks

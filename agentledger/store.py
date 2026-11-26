@@ -43,6 +43,30 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def decode_report_bytes(raw_bytes: bytes) -> str:
+    """Decode report bytes from UTF-8, UTF-8 with BOM, or UTF-16 (LE/BE BOM).
+
+    Raises ``StoreError`` on undecodable input. Strips any leading BOM from the
+    decoded text while leaving the caller's raw bytes untouched.
+    """
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            text = raw_bytes.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise StoreError(f"report is not valid UTF-16 text: {exc}") from exc
+    elif raw_bytes.startswith(b"\xef\xbb\xbf"):
+        try:
+            text = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise StoreError(f"report is not valid UTF-8 text: {exc}") from exc
+    else:
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise StoreError(f"report is not valid UTF-8 or UTF-16 text: {exc}") from exc
+    return text.lstrip("\ufeff")
+
+
 def _write_atomic_bytes(target: Path, data: bytes) -> None:
     """Write *data* to *target* atomically via a same-directory temp file."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -485,6 +509,7 @@ def import_report(
     actor: str = "unknown",
 ) -> dict[str, Any]:
     """Store an executor/human report verbatim and record its sha256."""
+    decode_report_bytes(raw_bytes)
     ensure_store(store_dir)
     tdir = _task_dir(store_dir, task_id)
     num, report_path = _next_numbered_path(tdir / "reports", "report", ".md")
