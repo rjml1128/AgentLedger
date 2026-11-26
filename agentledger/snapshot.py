@@ -227,12 +227,63 @@ def _status_summary(
             "untracked": untracked_count,
         },
         "changes_truncated": len(selected) < len(relevant),
+        "unmerged_path_count": sum(1 for item in relevant if item["kind"] == "unmerged"),
     }
     if include_hashes:
         content_hashes, hashes_truncated = _hash_worktree_files(worktree_path, relevant)
         summary["content_hashes"] = content_hashes
         summary["content_hashes_truncated"] = hashes_truncated
     return summary
+
+
+OPERATION_FILE_MARKERS: tuple[tuple[str, str], ...] = (
+    ("merge", "MERGE_HEAD"),
+    ("cherry_pick", "CHERRY_PICK_HEAD"),
+    ("revert", "REVERT_HEAD"),
+    ("bisect", "BISECT_START"),
+)
+
+
+def _hash_limitation(include_hashes: bool) -> str:
+    if include_hashes:
+        return (
+            "Content hashes cover changed and untracked files only, within the file-count and size limits in "
+            "hash_policy; files that are clean in Git are not hashed and there is no full-tree fingerprint."
+        )
+    return (
+        "Content hashing was disabled for this snapshot; changes inside an already-dirty path "
+        "may not be distinguishable from earlier changes."
+    )
+
+
+def _operation_state(worktree_path: str, unmerged_count: int | None) -> dict[str, Any]:
+    """Report Git operations that are paused or in progress in one worktree.
+
+    Reads state files in the worktree's own Git directory. Never modifies anything.
+    """
+    result = git(["-C", worktree_path, "rev-parse", "--absolute-git-dir"], check=False)
+    if result.returncode != 0:
+        return {"state": "unknown", "operations": [], "unmerged_path_count": unmerged_count}
+    git_dir = _decode(result.stdout.strip())
+    operations: list[str] = []
+    for name, marker in OPERATION_FILE_MARKERS:
+        if os.path.exists(os.path.join(git_dir, marker)):
+            operations.append(name)
+    if os.path.isdir(os.path.join(git_dir, "rebase-merge")):
+        operations.append("rebase")
+    elif os.path.isdir(os.path.join(git_dir, "rebase-apply")):
+        applying = os.path.exists(os.path.join(git_dir, "rebase-apply", "applying"))
+        operations.append("am" if applying else "rebase")
+    if os.path.isdir(os.path.join(git_dir, "sequencer")) and not {"cherry_pick", "revert"} & set(operations):
+        operations.append("sequencer")
+    operations.sort()
+    if operations:
+        state = "in_progress"
+    elif unmerged_count:
+        state = "conflicts_only"
+    else:
+        state = "none"
+    return {"state": state, "operations": operations, "unmerged_path_count": unmerged_count}
 
 
 def _worktree_records(repo_root: str) -> list[dict[str, Any]]:
@@ -382,6 +433,7 @@ def collect_snapshot(
             wt.update({"status_collected": False, "status_error": "worktree is prunable or path is unavailable"})
         else:
             wt.update(_status_summary(wt_path, max_paths=max_paths, include_hashes=include_hashes))
+        wt["operation_in_progress"] = _operation_state(wt_path, wt.get("unmerged_path_count"))
         worktrees.append(wt)
         if is_current:
             current_worktree = wt
@@ -393,6 +445,7 @@ def collect_snapshot(
             "changes": [],
             "change_counts": {"total": 0, "staged": 0, "unstaged": 0, "untracked": 0},
             "changes_truncated": False,
+            "operation_in_progress": {"state": "unknown", "operations": [], "unmerged_path_count": None},
         }
 
     branches, branch_summary = _branch_inventory(repo_root)
@@ -448,7 +501,8 @@ def collect_snapshot(
             "Stash contents are not captured; only the stash count is recorded.",
             "Other clones and worktrees outside this Git common directory are not visible.",
             "A snapshot is an observation, not a backup or recovery artifact.",
-            "No file-content hashes or full-tree fingerprint are collected; content changes inside an already-dirty path may not be distinguishable from earlier changes.",
+            _hash_limitation(include_hashes),
+            "Operation-in-progress detection reads Git state files (MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD, rebase-merge, rebase-apply, sequencer, BISECT_START); an operation whose state is kept by another tool is not detected.",
             "A snapshot cannot identify which person or agent made a change.",
             "Unsaved editor buffers and files outside the repository are not visible.",
             "Submodule internals are not recursively inventoried.",
