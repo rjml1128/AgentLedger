@@ -255,6 +255,20 @@ def _extract_content_hashes(snapshot: dict[str, Any]) -> dict[str, str]:
     return out
 
 
+def _operation_summary(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return the current worktree's operation_in_progress record, or None when it is absent."""
+    if snapshot is None:
+        return None
+    record = (snapshot.get("current_worktree") or {}).get("operation_in_progress")
+    if not isinstance(record, dict):
+        return None
+    return {
+        "state": record.get("state"),
+        "operations": [str(item) for item in (record.get("operations") or [])],
+        "unmerged_path_count": record.get("unmerged_path_count"),
+    }
+
+
 def _select_numbered_file(directory: Path, prefix: str, suffix: str, number: int | None) -> Path | None:
     if not directory.is_dir():
         return None
@@ -317,6 +331,13 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         f"- End HEAD: `{v['base_checks']['end_head']}` (moved: {v['base_checks']['head_moved']}, commits: {v['base_checks']['commit_count']})",
         f"- Branch changed: {v['base_checks']['branch_changed']} ({v['base_checks']['baseline_branch']} -> {v['base_checks']['end_branch']})",
         f"- Staged changes at end: {v['base_checks']['staged_changes_at_end']}",
+        "",
+        "## Git Operation State [observed]",
+        *[
+            f"- {label}: " + ("not recorded" if rec is None else f"`{rec['state']}` ({', '.join(rec['operations']) or 'none'})")
+            for label, rec in v.get("operation_checks", {}).items()
+        ],
+        *(["- (not recorded)"] if not v.get("operation_checks") else []),
         "",
         "## File Claim Evaluations [derived]",
     ])
@@ -391,6 +412,25 @@ def verify_task(
 
     if end_snap and end_snap.get("current_worktree", {}).get("changes_truncated"):
         warnings.append("end snapshot path list was truncated")
+
+    operation_checks: dict[str, Any] = {
+        "baseline": _operation_summary(baseline_snap),
+        "end": _operation_summary(end_snap),
+    }
+    operation_flags: list[str] = []
+    for label, snap in (("baseline", baseline_snap), ("end", end_snap)):
+        record = operation_checks[label]
+        if snap is None:
+            continue
+        if record is None:
+            warnings.append(
+                f"{label} snapshot has no operation_in_progress field (taken before that field existed); Git operation state not checked"
+            )
+        elif record["state"] != "none":
+            names = ", ".join(record["operations"]) if record["operations"] else "no named operation"
+            operation_flags.append(
+                f"{label} snapshot was taken with Git operation state '{record['state']}' ({names}); file evidence may be unreliable"
+            )
 
     committed_paths: list[str] | str = []
     commit_count: int | None = None
@@ -518,8 +558,9 @@ def verify_task(
             reasons.append(f"{len(contradictions)} contradicted file claim(s)")
         if scope_violations:
             reasons.append(f"{len(scope_violations)} scope violation(s)")
-    elif ambiguous_preexisting or scope_unknown:
+    elif ambiguous_preexisting or scope_unknown or operation_flags:
         ceiling = "no_objections_with_unknowns"
+        reasons.extend(operation_flags)
         if ambiguous_preexisting:
             reasons.append(f"{len(ambiguous_preexisting)} ambiguous pre-existing path(s) without comparable hashes")
         if scope_unknown:
@@ -557,6 +598,7 @@ def verify_task(
         "claims_parsed": parsed["claims_parsed"],
         "external_paths": parsed["external_paths"],
         "base_checks": base_checks,
+        "operation_checks": operation_checks,
         "observed_new_or_changed": sorted(new_or_changed.values()),
         "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
         "claim_evaluations": claim_evaluations,

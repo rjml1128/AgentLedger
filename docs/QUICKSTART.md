@@ -47,7 +47,7 @@ python scripts/agentledger-snapshot.py --no-hash
 
 ## Operations in progress
 
-Each worktree in a snapshot has `operation_in_progress`: `state` is `none`, `in_progress` (a merge, rebase, cherry-pick, revert, am or bisect is paused or running; see `operations`), `conflicts_only` (unmerged paths but no operation) or `unknown`. A snapshot taken in `in_progress` or `conflicts_only` state is not a clean baseline; resolve or abort the operation first.
+Each worktree in a snapshot has `operation_in_progress`: `state` is `none`, `in_progress` (a merge, rebase, cherry-pick, revert, am or bisect is paused or running; see `operations`), `conflicts_only` (unmerged paths but no operation) or `unknown`. A snapshot taken in `in_progress` or `conflicts_only` state is not a clean baseline; resolve or abort the operation first. `verify` reads this field from the baseline and end snapshots: if either is not `none`, the mechanical ceiling is at most `no_objections_with_unknowns` and the reason names the snapshot and operation. Snapshots taken before this field existed only produce a warning.
 
 ## T0 (Chat-Only) Compatibility
 
