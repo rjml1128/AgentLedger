@@ -50,8 +50,8 @@ DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05
 ## Next recommended work
 
 1. Merge this reconciliation after owner review.
-2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows; the unchanged-pre-existing-untracked case that produced false scope violations in the TASK-0001 verification.
+2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows. (The unchanged-pre-existing-untracked case is now observed working in the live store's TASK-0003 verification.)
 3. Implement operation-in-progress detection (contract domain 5).
-4. Close the dogfooding gaps listed in `dogfooding/RECORD_001_M1_TO_M31.md` (record prompts, actors and verdicts for every task) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
+4. Address the remaining dogfooding gaps in `dogfooding/RECORD_001_M1_TO_M31.md` (chiefly: claims about commands and tests are unverified, and actor attribution is unconfirmed) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
 
 Do not expand into a Rust CLI or hosted service without evidence that the interim approach is inadequate.
