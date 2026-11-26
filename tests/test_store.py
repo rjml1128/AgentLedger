@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from agentledger.store import SENSITIVE_DATA_NOTICE
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+GIT = shutil.which("git")
+
+
+def git(args: list[str], cwd: Path) -> bytes:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AssertionError(result.stderr.decode(errors="replace"))
+    return result.stdout
+
+
+def init_repo(root: Path, *, branch: str = "main") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    git(["init", "-b", branch], root)
+    git(["config", "user.name", "AgentLedger Test"], root)
+    git(["config", "user.email", "agentledger-test@example.invalid"], root)
+    (root / "app.py").write_text("print('hello')\n", encoding="utf-8")
+    git(["add", "app.py"], root)
+    git(["commit", "-m", "initial"], root)
+    return root
+
+
+def run_cli(
+    args: list[str],
+    *,
+    cwd: Path | None = None,
+    stdin_bytes: bytes | None = None,
+    env_extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = str(REPO_ROOT) if not existing_pp else f"{REPO_ROOT}{os.pathsep}{existing_pp}"
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        [sys.executable, "-m", "agentledger", *args],
+        cwd=cwd or REPO_ROOT,
+        input=stdin_bytes,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+
+
+@unittest.skipUnless(GIT, "Git is required")
+class TaskStoreTests(unittest.TestCase):
+    def test_end_to_end_workflow_and_working_tree_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            baseline_status = git(["status", "--porcelain=v2"], repo)
+
+            # 1. task new (default store under .git/agentledger)
+            r_new = run_cli(
+                [
+                    "task", "new",
+                    "--repo", str(repo),
+                    "--title", "Add auth",
+                    "--objective", "Implement token check",
+                    "--allowed", "app.py",
+                    "--excluded", "secrets/",
+                    "--actor", "lead",
+                ]
+            )
+            self.assertEqual(r_new.returncode, 0, r_new.stderr.decode(errors="replace"))
+            self.assertIn("TASK-0001", r_new.stdout.decode("utf-8"))
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), baseline_status)
+
+            store_dir = repo / ".git" / "agentledger"
+            self.assertEqual(json.loads((store_dir / "store.json").read_text(encoding="utf-8")), {"store_version": 1})
+            task_dir = store_dir / "tasks" / "TASK-0001"
+            self.assertTrue((task_dir / "snapshots" / "baseline-0001.json").is_file())
+
+            # 2. task prompt (exact bytes: CRLF + unicode)
+            prompt_bytes = b"Line 1\r\nLine 2: caf\xc3\xa9 \xe2\x80\x94 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\r\n"
+            prompt_src = Path(tmp) / "prompt_input.md"
+            prompt_src.write_bytes(prompt_bytes)
+            r_prompt = run_cli(
+                ["task", "prompt", "TASK-0001", "--repo", str(repo), "--file", str(prompt_src), "--actor", "lead"]
+            )
+            self.assertEqual(r_prompt.returncode, 0, r_prompt.stderr.decode(errors="replace"))
+            self.assertIn(SENSITIVE_DATA_NOTICE, r_prompt.stdout.decode("utf-8"))
+            stored_prompt = task_dir / "prompts" / "prompt-0001.md"
+            self.assertEqual(stored_prompt.read_bytes(), prompt_bytes)
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), baseline_status)
+
+            # 3. task dispatch prepared then attempted (both kept, latest = attempted)
+            r_d1 = run_cli(
+                ["task", "dispatch", "TASK-0001", "--repo", str(repo), "--state", "prepared", "--prompt", "1"]
+            )
+            self.assertEqual(r_d1.returncode, 0, r_d1.stderr.decode(errors="replace"))
+            r_d2 = run_cli(
+                [
+                    "task", "dispatch", "TASK-0001",
+                    "--repo", str(repo),
+                    "--state", "attempted",
+                    "--prompt", "1",
+                    "--executor", "worker-a",
+                    "--note", "sent to worker",
+                ]
+            )
+            self.assertEqual(r_d2.returncode, 0, r_d2.stderr.decode(errors="replace"))
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), baseline_status)
+
+            # 4. Modify a file and capture end snapshot
+            (repo / "app.py").write_text("print('updated')\n", encoding="utf-8")
+            modified_status = git(["status", "--porcelain=v2"], repo)
+            r_end = run_cli(
+                ["snapshot", "--repo", str(repo), "--task", "TASK-0001", "--label", "end", "--note", "done"]
+            )
+            self.assertEqual(r_end.returncode, 0, r_end.stderr.decode(errors="replace"))
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), modified_status)
+
+            # 5. report import via --stdin
+            report_bytes = b"Modified app.py\r\nTests: 1 passed\n"
+            r_rep = run_cli(
+                ["report", "import", "TASK-0001", "--repo", str(repo), "--stdin", "--executor", "worker-a"],
+                stdin_bytes=report_bytes,
+            )
+            self.assertEqual(r_rep.returncode, 0, r_rep.stderr.decode(errors="replace"))
+            self.assertIn(SENSITIVE_DATA_NOTICE, r_rep.stdout.decode("utf-8"))
+            stored_report = task_dir / "reports" / "report-0001.md"
+            self.assertEqual(stored_report.read_bytes(), report_bytes)
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), modified_status)
+
+            # 6. task show checks all sections, dispatch history, and verification unknown
+            r_show = run_cli(["task", "show", "TASK-0001", "--repo", str(repo)])
+            self.assertEqual(r_show.returncode, 0, r_show.stderr.decode(errors="replace"))
+            out = r_show.stdout.decode("utf-8")
+            for expected in (
+                "TASK-0001",
+                "Objective [reported]: Implement token check",
+                "Scope allowed [reported]: app.py",
+                "Base commit [observed]:",
+                "Dispatch state [reported]: attempted (2 history entries)",
+                "Prompts [reported]: 1",
+                "Snapshots [observed]: 2",
+                "Reports [reported]: 1",
+                "Not yet recorded / unknown [unknown]:",
+                "verification: unknown",
+            ):
+                self.assertIn(expected, out)
+
+            # 7. Verify events.jsonl seq strictly increasing and sha256 matches stored files
+            events = [
+                json.loads(line)
+                for line in (task_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual([e["seq"] for e in events], list(range(1, len(events) + 1)))
+            prompt_ev = next(e for e in events if e["type"] == "prompt_recorded")
+            self.assertEqual(prompt_ev["data"]["sha256"], hashlib.sha256(prompt_bytes).hexdigest())
+            report_ev = next(e for e in events if e["type"] == "report_imported")
+            self.assertEqual(report_ev["data"]["sha256"], hashlib.sha256(report_bytes).hexdigest())
+            for snap_ev in (e for e in events if e["type"] == "snapshot_recorded"):
+                snap_file = task_dir / "snapshots" / snap_ev["data"]["filename"]
+                self.assertEqual(snap_ev["data"]["sha256"], hashlib.sha256(snap_file.read_bytes()).hexdigest())
+
+    def test_sequential_task_ids_and_store_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            store_flag = Path(tmp) / "custom-store-flag"
+            store_env = Path(tmp) / "custom-store-env"
+
+            r1 = run_cli(["task", "new", "--repo", str(repo), "--store", str(store_flag), "--title", "T1", "--objective", "O1"])
+            r2 = run_cli(["task", "new", "--repo", str(repo), "--store", str(store_flag), "--title", "T2", "--objective", "O2"])
+            self.assertEqual(r1.returncode, 0)
+            self.assertEqual(r2.returncode, 0)
+            self.assertIn("TASK-0001", r1.stdout.decode("utf-8"))
+            self.assertIn("TASK-0002", r2.stdout.decode("utf-8"))
+
+            r_list = run_cli(["task", "list", "--store", str(store_flag), "--json"])
+            self.assertEqual(r_list.returncode, 0)
+            listed = json.loads(r_list.stdout.decode("utf-8"))
+            self.assertEqual([item["task_id"] for item in listed], ["TASK-0001", "TASK-0002"])
+
+            r_env = run_cli(
+                ["task", "new", "--repo", str(repo), "--title", "EnvTask", "--objective", "O3", "--json"],
+                env_extra={"AGENTLEDGER_HOME": str(store_env)},
+            )
+            self.assertEqual(r_env.returncode, 0)
+            self.assertTrue((store_env / "tasks" / "TASK-0001" / "task.json").is_file())
+
+    def test_cross_repo_snapshot_refused_unless_forced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_a = init_repo(Path(tmp) / "repo-a")
+            repo_b = init_repo(Path(tmp) / "repo-b")
+            (repo_b / "other.txt").write_text("different history\n", encoding="utf-8")
+            git(["add", "other.txt"], repo_b)
+            git(["commit", "-m", "second"], repo_b)
+
+            store = Path(tmp) / "store"
+            r_new = run_cli(["task", "new", "--repo", str(repo_a), "--store", str(store), "--title", "A", "--objective", "OA"])
+            self.assertEqual(r_new.returncode, 0)
+
+            r_refused = run_cli(
+                ["snapshot", "--repo", str(repo_b), "--store", str(store), "--task", "TASK-0001", "--label", "checkpoint"]
+            )
+            self.assertEqual(r_refused.returncode, 2)
+            self.assertNotIn("Traceback", r_refused.stderr.decode("utf-8"))
+
+            r_forced = run_cli(
+                ["snapshot", "--repo", str(repo_b), "--store", str(store), "--task", "TASK-0001", "--label", "checkpoint", "--force"]
+            )
+            self.assertEqual(r_forced.returncode, 0, r_forced.stderr.decode(errors="replace"))
+            events = [
+                json.loads(line)
+                for line in (store / "tasks" / "TASK-0001" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertTrue(any(e["type"] == "snapshot_repo_mismatch_warning" for e in events))
+
+    def test_error_exit_codes_and_no_tracebacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            non_repo = Path(tmp) / "plain"
+            non_repo.mkdir()
+            r_non_repo = run_cli(["task", "new", "--repo", str(non_repo), "--title", "X", "--objective", "Y"])
+            self.assertEqual(r_non_repo.returncode, 2)
+            err_non = r_non_repo.stderr.decode("utf-8")
+            self.assertTrue(err_non.strip())
+            self.assertNotIn("Traceback", err_non)
+
+            repo = init_repo(Path(tmp) / "repo")
+            store = Path(tmp) / "store"
+            r_unknown = run_cli(["task", "show", "TASK-9999", "--repo", str(repo), "--store", str(store)])
+            self.assertEqual(r_unknown.returncode, 2)
+            err_unk = r_unknown.stderr.decode("utf-8")
+            self.assertIn("unknown task ID", err_unk)
+            self.assertNotIn("Traceback", err_unk)
+
+            # Unwritable store: file blocking directory creation
+            blocker = Path(tmp) / "not-a-dir"
+            blocker.write_text("file\n", encoding="utf-8")
+            r_unwritable = run_cli(
+                ["task", "new", "--repo", str(repo), "--store", str(blocker), "--title", "X", "--objective", "Y"]
+            )
+            self.assertEqual(r_unwritable.returncode, 2)
+            err_unw = r_unwritable.stderr.decode("utf-8")
+            self.assertIn("--store", err_unw)
+            self.assertNotIn("Traceback", err_unw)
+
+
+if __name__ == "__main__":
+    unittest.main()

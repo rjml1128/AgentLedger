@@ -19,7 +19,11 @@ Requires Python 3.10+ and Git. Git compatibility on Windows/macOS and older Git 
 python -m unittest discover -s tests -v
 python scripts/agentledger-snapshot.py
 python scripts/agentledger-snapshot.py --pretty
+python -m agentledger --help
+python scripts/agentledger.py --help
 ```
+
+See [docs/QUICKSTART.md](docs/QUICKSTART.md) for task store commands (`task new`, `task prompt`, `task dispatch`, `snapshot`, `report import`, `task show`, `task list`).
 
 Run the snapshot command inside a Git repository. It prints JSON to stdout; it does not save an observation file, fetch remotes, or intentionally modify the index, refs, configuration, or working tree.
 

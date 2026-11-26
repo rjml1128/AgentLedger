@@ -1,0 +1,615 @@
+"""Local task and evidence store for AgentLedger.
+
+Stores task metadata, append-only event logs, verbatim prompts, workspace
+snapshots, and imported reports outside the Git working tree (defaulting to
+``<git-common-dir>/agentledger/``).
+
+Single-writer assumption: event sequence numbers (``seq``) are allocated by
+reading the last recorded sequence number in ``events.jsonl`` and incrementing
+by 1. Concurrent writers to the same task are not supported.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from agentledger.snapshot import GitError, collect_snapshot, git
+
+STORE_VERSION = 1
+VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
+VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
+SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
+_TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
+
+
+class StoreError(RuntimeError):
+    """Raised on store, validation, or repository-identity errors."""
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_atomic_bytes(target: Path, data: bytes) -> None:
+    """Write *data* to *target* atomically via a same-directory temp file."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=os.fspath(target.parent))
+    try:
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _write_atomic_json(target: Path, payload: Any) -> None:
+    text = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+    _write_atomic_bytes(target, text.encode("utf-8"))
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise StoreError(f"failed to read JSON file {path}: {exc}") from exc
+
+
+def resolve_store_dir(
+    repo: str | Path = ".",
+    store_override: str | Path | None = None,
+) -> Path:
+    """Resolve the store directory: ``--store`` > ``AGENTLEDGER_HOME`` > ``<git-common-dir>/agentledger``."""
+    if store_override is not None:
+        return Path(os.path.abspath(os.fspath(store_override)))
+    env_home = os.environ.get("AGENTLEDGER_HOME")
+    if env_home:
+        return Path(os.path.abspath(env_home))
+
+    repo_str = os.fspath(repo)
+    common = git(["-C", repo_str, "rev-parse", "--git-common-dir"], check=False)
+    if common.returncode != 0:
+        raise StoreError(
+            "not a Git repository or repository is unavailable; pass --repo PATH or --store PATH"
+        )
+    common_raw = common.stdout.decode("utf-8", errors="surrogateescape").strip()
+    if not common_raw:
+        raise StoreError("could not determine Git common directory; use --store PATH")
+    if os.path.isabs(common_raw):
+        common_dir = Path(os.path.realpath(common_raw))
+    else:
+        repo_real = os.path.realpath(repo_str)
+        common_dir = Path(os.path.realpath(os.path.join(repo_real, common_raw)))
+    return common_dir / "agentledger"
+
+
+def ensure_store(store_dir: Path) -> Path:
+    """Ensure *store_dir* exists, is writable, and has ``store.json``."""
+    try:
+        if store_dir.exists() and not store_dir.is_dir():
+            raise StoreError(
+                f"store path is not a directory: {store_dir}; use --store PATH to specify a writable store"
+            )
+        store_dir.mkdir(parents=True, exist_ok=True)
+        (store_dir / "tasks").mkdir(parents=True, exist_ok=True)
+        store_file = store_dir / "store.json"
+        if not store_file.exists():
+            _write_atomic_json(store_file, {"store_version": STORE_VERSION})
+        else:
+            # Probe writability in case directory permissions changed.
+            fd, tmp_name = tempfile.mkstemp(prefix=".probe-", dir=os.fspath(store_dir))
+            os.close(fd)
+            os.unlink(tmp_name)
+    except OSError as exc:
+        raise StoreError(
+            f"store is not writable ({store_dir}): {exc}; use --store PATH to specify a writable location"
+        ) from exc
+    return store_dir
+
+
+def _validate_task_id(task_id: str) -> str:
+    if not _TASK_ID_RE.match(task_id):
+        raise StoreError(f"invalid task ID {task_id!r}; expected format TASK-0001")
+    return task_id
+
+
+def _task_dir(store_dir: Path, task_id: str) -> Path:
+    _validate_task_id(task_id)
+    tdir = store_dir / "tasks" / task_id
+    if not tdir.is_dir() or not (tdir / "task.json").is_file():
+        raise StoreError(f"unknown task ID: {task_id}")
+    return tdir
+
+
+def _read_events(task_dir: Path) -> list[dict[str, Any]]:
+    events_path = task_dir / "events.jsonl"
+    if not events_path.exists():
+        return []
+    events: list[dict[str, Any]] = []
+    try:
+        with events_path.open("r", encoding="utf-8", newline="\n") as fh:
+            for line_no, raw in enumerate(fh, 1):
+                stripped = raw.strip()
+                if not stripped:
+                    continue
+                try:
+                    events.append(json.loads(stripped))
+                except json.JSONDecodeError as exc:
+                    raise StoreError(
+                        f"corrupt event log {events_path} at line {line_no}: {exc}"
+                    ) from exc
+    except OSError as exc:
+        raise StoreError(f"failed to read {events_path}: {exc}") from exc
+    return events
+
+
+def _append_event(
+    task_dir: Path,
+    *,
+    event_type: str,
+    actor: str,
+    provenance: str,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    """Append a single event to ``events.jsonl`` (single-writer assumed)."""
+    existing = _read_events(task_dir)
+    next_seq = (existing[-1]["seq"] + 1) if existing else 1
+    event = {
+        "seq": next_seq,
+        "at": _utc_now(),
+        "type": event_type,
+        "actor": actor,
+        "provenance": provenance,
+        "data": data,
+    }
+    events_path = task_dir / "events.jsonl"
+    try:
+        with events_path.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n")
+    except OSError as exc:
+        raise StoreError(f"failed to append event to {events_path}: {exc}") from exc
+    return event
+
+
+def _allocate_task_dir(tasks_dir: Path) -> tuple[str, Path]:
+    existing_nums: list[int] = []
+    for entry in tasks_dir.iterdir():
+        if entry.is_dir():
+            m = _TASK_ID_RE.match(entry.name)
+            if m:
+                existing_nums.append(int(m.group(1)))
+    next_num = max(existing_nums, default=0) + 1
+    while True:
+        task_id = f"TASK-{next_num:04d}"
+        candidate = tasks_dir / task_id
+        try:
+            candidate.mkdir(exist_ok=False)
+            return task_id, candidate
+        except FileExistsError:
+            next_num += 1
+        except OSError as exc:
+            raise StoreError(f"failed to allocate task directory {candidate}: {exc}") from exc
+
+
+def _next_numbered_path(directory: Path, prefix: str, suffix: str) -> tuple[int, Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    pat = re.compile(rf"^{re.escape(prefix)}-(\d{{4,}}){re.escape(suffix)}$")
+    nums: list[int] = []
+    for entry in directory.iterdir():
+        m = pat.match(entry.name)
+        if m:
+            nums.append(int(m.group(1)))
+    num = max(nums, default=0) + 1
+    while True:
+        candidate = directory / f"{prefix}-{num:04d}{suffix}"
+        if not candidate.exists():
+            return num, candidate
+        num += 1
+
+
+def _collect_repo_snapshot(repo: str | Path) -> dict[str, Any]:
+    try:
+        return collect_snapshot(repo)
+    except GitError as exc:
+        raise StoreError(str(exc)) from exc
+
+
+def _repo_root_commits(repo: str | Path) -> list[str]:
+    bare = git(["-C", os.fspath(repo), "rev-parse", "--is-bare-repository"], check=False)
+    if bare.returncode != 0:
+        raise StoreError("not a Git repository or repository is unavailable")
+    if bare.stdout.strip() == b"true":
+        raise StoreError("bare repositories are not supported")
+    res = git(["-C", os.fspath(repo), "rev-list", "--max-parents=0", "HEAD"], check=False)
+    if res.returncode != 0:
+        return []
+    return [line.decode("utf-8", errors="surrogateescape") for line in res.stdout.splitlines() if line]
+
+
+def create_task(
+    store_dir: Path,
+    *,
+    repo: str | Path,
+    title: str,
+    objective: str,
+    allowed: list[str] | None = None,
+    excluded: list[str] | None = None,
+    no_snapshot: bool = False,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Create a new task, write ``task.json``, and optionally capture a baseline snapshot."""
+    ensure_store(store_dir)
+    if no_snapshot:
+        root_commits = _repo_root_commits(repo)
+        snap_data: dict[str, Any] | None = None
+        base_commit: str | None = None
+    else:
+        snap_data = _collect_repo_snapshot(repo)
+        base_commit = snap_data["repository"]["head"]
+        root_commits = snap_data["repository"]["root_commits"]
+
+    task_id, tdir = _allocate_task_dir(store_dir / "tasks")
+    (tdir / "prompts").mkdir(exist_ok=True)
+    (tdir / "snapshots").mkdir(exist_ok=True)
+    (tdir / "reports").mkdir(exist_ok=True)
+
+    scope = {
+        "allowed": list(allowed or []),
+        "excluded": list(excluded or []),
+    }
+    task_record = {
+        "task_id": task_id,
+        "title": title,
+        "objective": objective,
+        "scope": scope,
+        "base_commit": base_commit,
+        "root_commits": root_commits,
+        "created_at": _utc_now(),
+        "created_by": actor,
+    }
+    _write_atomic_json(tdir / "task.json", task_record)
+    _append_event(
+        tdir,
+        event_type="task_created",
+        actor=actor,
+        provenance="reported",
+        data={
+            "task_id": task_id,
+            "title": title,
+            "objective": objective,
+            "scope": scope,
+            "base_commit": base_commit,
+        },
+    )
+
+    snapshot_path: Path | None = None
+    if snap_data is not None:
+        _, snapshot_path = _next_numbered_path(tdir / "snapshots", "baseline", ".json")
+        snap_bytes = (json.dumps(snap_data, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+        _write_atomic_bytes(snapshot_path, snap_bytes)
+        _append_event(
+            tdir,
+            event_type="snapshot_recorded",
+            actor=actor,
+            provenance="observed",
+            data={
+                "label": "baseline",
+                "filename": snapshot_path.name,
+                "sha256": _sha256_bytes(snap_bytes),
+                "head": snap_data["repository"]["head"],
+                "branch": snap_data["repository"]["branch"],
+                "change_counts": snap_data["current_worktree"].get("change_counts"),
+                "collected_at": snap_data["observation"]["collected_at"],
+            },
+        )
+
+    return {
+        "task_id": task_id,
+        "task_dir": str(tdir),
+        "task_file": str(tdir / "task.json"),
+        "events_file": str(tdir / "events.jsonl"),
+        "baseline_snapshot": str(snapshot_path) if snapshot_path else None,
+        "base_commit": base_commit,
+    }
+
+
+def record_snapshot(
+    store_dir: Path,
+    *,
+    repo: str | Path,
+    task_id: str,
+    label: str,
+    note: str | None = None,
+    force: bool = False,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Collect a workspace snapshot for *task_id* and record its sha256."""
+    if label not in VALID_SNAPSHOT_LABELS:
+        raise StoreError(f"invalid snapshot label {label!r}; expected one of {VALID_SNAPSHOT_LABELS}")
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    task_record = _read_json(tdir / "task.json")
+
+    snap_data = _collect_repo_snapshot(repo)
+    task_roots = task_record.get("root_commits") or []
+    snap_roots = snap_data["repository"]["root_commits"] or []
+    mismatch = bool(task_roots) and (snap_roots != task_roots)
+    if mismatch and not force:
+        raise StoreError(
+            f"repository root commits {snap_roots} do not match task {task_id} root commits {task_roots}; pass --force to override"
+        )
+    if mismatch and force:
+        _append_event(
+            tdir,
+            event_type="snapshot_repo_mismatch_warning",
+            actor=actor,
+            provenance="observed",
+            data={
+                "task_root_commits": task_roots,
+                "snapshot_root_commits": snap_roots,
+                "note": note,
+            },
+        )
+
+    _, snap_path = _next_numbered_path(tdir / "snapshots", label, ".json")
+    snap_bytes = (json.dumps(snap_data, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+    _write_atomic_bytes(snap_path, snap_bytes)
+    sha256 = _sha256_bytes(snap_bytes)
+
+    event_data: dict[str, Any] = {
+        "label": label,
+        "filename": snap_path.name,
+        "sha256": sha256,
+        "head": snap_data["repository"]["head"],
+        "branch": snap_data["repository"]["branch"],
+        "change_counts": snap_data["current_worktree"].get("change_counts"),
+        "collected_at": snap_data["observation"]["collected_at"],
+    }
+    if note is not None:
+        event_data["note"] = note
+    event = _append_event(
+        tdir,
+        event_type="snapshot_recorded",
+        actor=actor,
+        provenance="observed",
+        data=event_data,
+    )
+    return {
+        "task_id": task_id,
+        "label": label,
+        "snapshot_file": str(snap_path),
+        "sha256": sha256,
+        "seq": event["seq"],
+        "forced_mismatch": mismatch and force,
+    }
+
+
+def record_prompt(
+    store_dir: Path,
+    *,
+    task_id: str,
+    raw_bytes: bytes,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Store exact prompt bytes without newline normalization and record sha256."""
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    num, prompt_path = _next_numbered_path(tdir / "prompts", "prompt", ".md")
+    _write_atomic_bytes(prompt_path, raw_bytes)
+    sha256 = _sha256_bytes(raw_bytes)
+    size = len(raw_bytes)
+    event = _append_event(
+        tdir,
+        event_type="prompt_recorded",
+        actor=actor,
+        provenance="reported",
+        data={
+            "prompt_number": num,
+            "filename": prompt_path.name,
+            "sha256": sha256,
+            "size": size,
+        },
+    )
+    return {
+        "task_id": task_id,
+        "prompt_number": num,
+        "prompt_file": str(prompt_path),
+        "sha256": sha256,
+        "size": size,
+        "seq": event["seq"],
+    }
+
+
+def record_dispatch(
+    store_dir: Path,
+    *,
+    task_id: str,
+    state: str,
+    prompt_number: int | None = None,
+    executor: str | None = None,
+    note: str | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Record a dispatch state transition without inferring prior or next states."""
+    if state not in VALID_DISPATCH_STATES:
+        raise StoreError(f"invalid dispatch state {state!r}; expected one of {VALID_DISPATCH_STATES}")
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    data: dict[str, Any] = {"state": state}
+    if prompt_number is not None:
+        data["prompt_number"] = prompt_number
+    if executor is not None:
+        data["executor"] = executor
+    if note is not None:
+        data["note"] = note
+    event = _append_event(
+        tdir,
+        event_type="dispatch_recorded",
+        actor=actor,
+        provenance="reported",
+        data=data,
+    )
+    return {
+        "task_id": task_id,
+        "state": state,
+        "seq": event["seq"],
+    }
+
+
+def import_report(
+    store_dir: Path,
+    *,
+    task_id: str,
+    raw_bytes: bytes,
+    executor: str | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Store an executor/human report verbatim and record its sha256."""
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    num, report_path = _next_numbered_path(tdir / "reports", "report", ".md")
+    _write_atomic_bytes(report_path, raw_bytes)
+    sha256 = _sha256_bytes(raw_bytes)
+    size = len(raw_bytes)
+    data: dict[str, Any] = {
+        "report_number": num,
+        "filename": report_path.name,
+        "sha256": sha256,
+        "size": size,
+    }
+    if executor is not None:
+        data["executor"] = executor
+    event = _append_event(
+        tdir,
+        event_type="report_imported",
+        actor=actor,
+        provenance="reported",
+        data=data,
+    )
+    return {
+        "task_id": task_id,
+        "report_number": num,
+        "report_file": str(report_path),
+        "sha256": sha256,
+        "size": size,
+        "seq": event["seq"],
+    }
+
+
+def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
+    """Build a structured summary of *task_id* with provenance tags and unknowns."""
+    tdir = _task_dir(store_dir, task_id)
+    task_record = _read_json(tdir / "task.json")
+    events = _read_events(tdir)
+
+    dispatch_events = [e for e in events if e.get("type") == "dispatch_recorded"]
+    current_dispatch = dispatch_events[-1]["data"]["state"] if dispatch_events else "not_recorded"
+
+    prompts = [
+        {
+            "prompt_number": e["data"]["prompt_number"],
+            "filename": e["data"]["filename"],
+            "sha256": e["data"]["sha256"],
+            "size": e["data"]["size"],
+            "at": e["at"],
+            "provenance": e["provenance"],
+        }
+        for e in events
+        if e.get("type") == "prompt_recorded"
+    ]
+    snapshots = [
+        {
+            "label": e["data"]["label"],
+            "filename": e["data"]["filename"],
+            "sha256": e["data"]["sha256"],
+            "at": e["data"].get("collected_at") or e["at"],
+            "head": e["data"].get("head"),
+            "branch": e["data"].get("branch"),
+            "change_counts": e["data"].get("change_counts"),
+            "provenance": e["provenance"],
+        }
+        for e in events
+        if e.get("type") == "snapshot_recorded"
+    ]
+    reports = [
+        {
+            "report_number": e["data"]["report_number"],
+            "filename": e["data"]["filename"],
+            "sha256": e["data"]["sha256"],
+            "size": e["data"]["size"],
+            "executor": e["data"].get("executor"),
+            "at": e["at"],
+            "provenance": e["provenance"],
+        }
+        for e in events
+        if e.get("type") == "report_imported"
+    ]
+
+    unknowns: list[str] = []
+    labels = {s["label"] for s in snapshots}
+    if "baseline" not in labels:
+        unknowns.append("baseline snapshot: not_recorded (unknown)")
+    if "end" not in labels:
+        unknowns.append("end snapshot: not_recorded (unknown)")
+    if not prompts:
+        unknowns.append("prompt: not_recorded (unknown)")
+    if not dispatch_events:
+        unknowns.append("dispatch state: not_recorded (unknown)")
+    if not reports:
+        unknowns.append("executor report: not_recorded (unknown)")
+    unknowns.append("verification: unknown (not recorded in Milestone 1)")
+
+    return {
+        "task_id": task_record["task_id"],
+        "title": task_record["title"],
+        "objective": task_record["objective"],
+        "scope": task_record["scope"],
+        "base_commit": task_record.get("base_commit"),
+        "base_commit_provenance": "observed" if snapshots else "unknown",
+        "dispatch": {
+            "current_state": current_dispatch,
+            "history_count": len(dispatch_events),
+            "provenance": "reported" if dispatch_events else "unknown",
+        },
+        "prompts": prompts,
+        "snapshots": snapshots,
+        "reports": reports,
+        "unknowns": unknowns,
+        "event_count": len(events),
+    }
+
+
+def list_tasks(store_dir: Path) -> list[dict[str, Any]]:
+    """List all tasks in *store_dir* sorted by task ID."""
+    tasks_dir = store_dir / "tasks"
+    if not tasks_dir.exists():
+        return []
+    summaries: list[dict[str, Any]] = []
+    for entry in sorted(tasks_dir.iterdir(), key=lambda p: p.name):
+        if entry.is_dir() and _TASK_ID_RE.match(entry.name) and (entry / "task.json").is_file():
+            info = show_task(store_dir, task_id=entry.name)
+            summaries.append({
+                "task_id": info["task_id"],
+                "title": info["title"],
+                "base_commit": info["base_commit"],
+                "dispatch_state": info["dispatch"]["current_state"],
+                "snapshots": len(info["snapshots"]),
+                "prompts": len(info["prompts"]),
+                "reports": len(info["reports"]),
+            })
+    return summaries

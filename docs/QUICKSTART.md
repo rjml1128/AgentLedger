@@ -1,0 +1,37 @@
+# AgentLedger Quickstart
+
+Requires Python 3.10+ and Git. Run via `python -m agentledger` or `python scripts/agentledger.py`.
+
+## Store Location
+
+- Default: `<git-common-dir>/agentledger/` (outside the Git working tree).
+- Override: `--store PATH` or environment variable `AGENTLEDGER_HOME`.
+- Common options on all commands: `--repo PATH` (default `.`), `--store PATH`, `--json`, `--actor NAME` (default `unknown`).
+
+## Commands
+
+```bash
+# 1. Create a task and capture a baseline snapshot
+python -m agentledger task new --title "Fix parser" --objective "Handle edge case" --allowed agentledger/
+
+# 2. Store verbatim prompt bytes (--file or --stdin)
+python -m agentledger task prompt TASK-0001 --file prompt.md
+
+# 3. Record dispatch state (prepared | attempted | acknowledged | uncertain)
+python -m agentledger task dispatch TASK-0001 --state prepared --prompt 1
+python -m agentledger task dispatch TASK-0001 --state attempted --prompt 1 --executor worker-1
+
+# 4. Capture additional snapshots (baseline | checkpoint | end)
+python -m agentledger snapshot --task TASK-0001 --label end --note "After changes"
+
+# 5. Import an executor/human report verbatim (--file or --stdin)
+python -m agentledger report import TASK-0001 --file report.md --executor worker-1
+
+# 6. Inspect task summary (with observed / reported / unknown provenance) or list tasks
+python -m agentledger task show TASK-0001
+python -m agentledger task list
+```
+
+## T0 (Chat-Only) Compatibility
+
+Every stored record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`) is a plain UTF-8 file that a user can paste or attach directly in a chat session without special tooling.

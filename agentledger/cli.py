@@ -1,0 +1,263 @@
+"""Command-line interface for the AgentLedger task store."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from agentledger.snapshot import GitError
+from agentledger.store import (
+    SENSITIVE_DATA_NOTICE,
+    StoreError,
+    VALID_DISPATCH_STATES,
+    VALID_SNAPSHOT_LABELS,
+    create_task,
+    import_report,
+    list_tasks,
+    record_dispatch,
+    record_prompt,
+    record_snapshot,
+    resolve_store_dir,
+    show_task,
+)
+
+
+def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
+    d_repo = argparse.SUPPRESS if suppress_defaults else "."
+    d_store = argparse.SUPPRESS if suppress_defaults else None
+    d_json = argparse.SUPPRESS if suppress_defaults else False
+    d_actor = argparse.SUPPRESS if suppress_defaults else "unknown"
+    parser.add_argument("--repo", default=d_repo, help="Repository path (default: .)")
+    parser.add_argument("--store", default=d_store, help="Override store directory path")
+    parser.add_argument("--json", action="store_true", default=d_json, help="Emit JSON output")
+    parser.add_argument("--actor", default=d_actor, help="Actor name for recorded events (default: unknown)")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="agentledger", description="AgentLedger task and evidence store CLI.")
+    _add_common_options(parser, suppress_defaults=False)
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # task ...
+    task_parser = subparsers.add_parser("task", help="Manage tasks, prompts, and dispatch states.")
+    _add_common_options(task_parser, suppress_defaults=True)
+    task_sub = task_parser.add_subparsers(dest="task_command", required=True)
+
+    p_new = task_sub.add_parser("new", help="Create a new task and capture baseline snapshot.")
+    _add_common_options(p_new, suppress_defaults=True)
+    p_new.add_argument("--title", required=True, help="Short task title")
+    p_new.add_argument("--objective", required=True, help="Task objective")
+    p_new.add_argument("--allowed", nargs="*", default=[], help="Allowed scope paths")
+    p_new.add_argument("--excluded", nargs="*", default=[], help="Excluded scope paths")
+    p_new.add_argument("--no-snapshot", action="store_true", help="Skip automatic baseline snapshot")
+
+    p_prompt = task_sub.add_parser("prompt", help="Store verbatim prompt bytes for a task.")
+    _add_common_options(p_prompt, suppress_defaults=True)
+    p_prompt.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    prompt_src = p_prompt.add_mutually_exclusive_group(required=True)
+    prompt_src.add_argument("--file", help="Path to prompt file")
+    prompt_src.add_argument("--stdin", action="store_true", help="Read prompt bytes from stdin")
+
+    p_dispatch = task_sub.add_parser("dispatch", help="Record a dispatch state for a task.")
+    _add_common_options(p_dispatch, suppress_defaults=True)
+    p_dispatch.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_dispatch.add_argument("--state", required=True, choices=VALID_DISPATCH_STATES, help="Dispatch state")
+    p_dispatch.add_argument("--prompt", type=int, default=None, help="Prompt number")
+    p_dispatch.add_argument("--executor", default=None, help="Executor name")
+    p_dispatch.add_argument("--note", default=None, help="Optional note")
+
+    p_show = task_sub.add_parser("show", help="Show task summary with provenance and unknowns.")
+    _add_common_options(p_show, suppress_defaults=True)
+    p_show.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+
+    p_list = task_sub.add_parser("list", help="List tasks in the store.")
+    _add_common_options(p_list, suppress_defaults=True)
+
+    # snapshot ...
+    p_snap = subparsers.add_parser("snapshot", help="Capture a workspace snapshot for a task.")
+    _add_common_options(p_snap, suppress_defaults=True)
+    p_snap.add_argument("--task", required=True, dest="task_id", help="Task ID (e.g. TASK-0001)")
+    p_snap.add_argument("--label", required=True, choices=VALID_SNAPSHOT_LABELS, help="Snapshot label")
+    p_snap.add_argument("--note", default=None, help="Optional note")
+    p_snap.add_argument("--force", action="store_true", help="Allow snapshot from a different repository")
+
+    # report ...
+    report_parser = subparsers.add_parser("report", help="Manage executor/human reports.")
+    _add_common_options(report_parser, suppress_defaults=True)
+    report_sub = report_parser.add_subparsers(dest="report_command", required=True)
+
+    p_import = report_sub.add_parser("import", help="Import a report verbatim for a task.")
+    _add_common_options(p_import, suppress_defaults=True)
+    p_import.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    report_src = p_import.add_mutually_exclusive_group(required=True)
+    report_src.add_argument("--file", help="Path to report file")
+    report_src.add_argument("--stdin", action="store_true", help="Read report bytes from stdin")
+    p_import.add_argument("--executor", default=None, help="Executor name")
+
+    return parser
+
+
+def _read_input_bytes(file_path: str | None, from_stdin: bool) -> bytes:
+    if from_stdin:
+        return sys.stdin.buffer.read()
+    assert file_path is not None
+    try:
+        return Path(file_path).read_bytes()
+    except OSError as exc:
+        raise StoreError(f"failed to read input file {file_path}: {exc}") from exc
+
+
+def _print_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=True, indent=2))
+
+
+def _format_task_show(info: dict[str, Any]) -> str:
+    lines = [
+        f"Task: {info['task_id']} - {info['title']}",
+        f"Objective [reported]: {info['objective']}",
+        f"Scope allowed [reported]: {', '.join(info['scope']['allowed']) or '(none)'}",
+        f"Scope excluded [reported]: {', '.join(info['scope']['excluded']) or '(none)'}",
+        f"Base commit [{info['base_commit_provenance']}]: {info['base_commit'] or 'null (unborn)'}",
+        f"Dispatch state [{info['dispatch']['provenance']}]: {info['dispatch']['current_state']} ({info['dispatch']['history_count']} history entries)",
+        f"Prompts [reported]: {len(info['prompts'])}",
+    ]
+    for p in info["prompts"]:
+        lines.append(f"  - {p['filename']} sha256={p['sha256']} ({p['size']} bytes) [{p['provenance']}]")
+    lines.append(f"Snapshots [observed]: {len(info['snapshots'])}")
+    for s in info["snapshots"]:
+        counts = s.get("change_counts") or {}
+        lines.append(
+            f"  - {s['label']} ({s['filename']}) at={s['at']} head={s['head'] or 'null'} "
+            f"changes={counts} [{s['provenance']}]"
+        )
+    lines.append(f"Reports [reported]: {len(info['reports'])}")
+    for r in info["reports"]:
+        ex = f" executor={r['executor']}" if r.get("executor") else ""
+        lines.append(f"  - {r['filename']} sha256={r['sha256']} ({r['size']} bytes){ex} [{r['provenance']}]")
+    lines.append("Not yet recorded / unknown [unknown]:")
+    for item in info["unknowns"]:
+        lines.append(f"  - {item}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    try:
+        store_dir = resolve_store_dir(args.repo, args.store)
+
+        if args.command == "task":
+            if args.task_command == "new":
+                res = create_task(
+                    store_dir,
+                    repo=args.repo,
+                    title=args.title,
+                    objective=args.objective,
+                    allowed=args.allowed,
+                    excluded=args.excluded,
+                    no_snapshot=args.no_snapshot,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                else:
+                    print(f"Created {res['task_id']}")
+                    print(f"  task_file: {res['task_file']}")
+                    print(f"  events_file: {res['events_file']}")
+                    if res["baseline_snapshot"]:
+                        print(f"  baseline_snapshot: {res['baseline_snapshot']}")
+                return 0
+
+            if args.task_command == "prompt":
+                raw = _read_input_bytes(args.file, args.stdin)
+                res = record_prompt(store_dir, task_id=args.task_id, raw_bytes=raw, actor=args.actor)
+                if args.json:
+                    _print_json(res)
+                    print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+                else:
+                    print(f"Recorded {res['prompt_file']} (sha256={res['sha256']}, size={res['size']})")
+                    print(SENSITIVE_DATA_NOTICE)
+                return 0
+
+            if args.task_command == "dispatch":
+                res = record_dispatch(
+                    store_dir,
+                    task_id=args.task_id,
+                    state=args.state,
+                    prompt_number=args.prompt,
+                    executor=args.executor,
+                    note=args.note,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                else:
+                    print(f"Recorded dispatch for {res['task_id']}: state={res['state']} (seq={res['seq']})")
+                return 0
+
+            if args.task_command == "show":
+                info = show_task(store_dir, task_id=args.task_id)
+                if args.json:
+                    _print_json(info)
+                else:
+                    print(_format_task_show(info))
+                return 0
+
+            if args.task_command == "list":
+                items = list_tasks(store_dir)
+                if args.json:
+                    _print_json(items)
+                else:
+                    if not items:
+                        print("No tasks recorded.")
+                    for item in items:
+                        print(
+                            f"{item['task_id']}  {item['title']}  "
+                            f"dispatch={item['dispatch_state']}  "
+                            f"snapshots={item['snapshots']} prompts={item['prompts']} reports={item['reports']}"
+                        )
+                return 0
+
+        if args.command == "snapshot":
+            res = record_snapshot(
+                store_dir,
+                repo=args.repo,
+                task_id=args.task_id,
+                label=args.label,
+                note=args.note,
+                force=args.force,
+                actor=args.actor,
+            )
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"Recorded {res['label']} snapshot: {res['snapshot_file']} (sha256={res['sha256']})")
+            return 0
+
+        if args.command == "report" and args.report_command == "import":
+            raw = _read_input_bytes(args.file, args.stdin)
+            res = import_report(
+                store_dir,
+                task_id=args.task_id,
+                raw_bytes=raw,
+                executor=args.executor,
+                actor=args.actor,
+            )
+            if args.json:
+                _print_json(res)
+                print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+            else:
+                print(f"Imported {res['report_file']} (sha256={res['sha256']}, size={res['size']})")
+                print(SENSITIVE_DATA_NOTICE)
+            return 0
+
+        raise StoreError("unknown command")
+    except (StoreError, GitError, OSError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"kind": "error", "message": str(exc)}, ensure_ascii=True), file=sys.stderr)
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 2
