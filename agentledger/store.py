@@ -15,17 +15,19 @@ import json
 import os
 import re
 import tempfile
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from agentledger.snapshot import GitError, collect_snapshot, git
+from agentledger.snapshot import VERSION, GitError, collect_snapshot, git
 
 STORE_VERSION = 1
 VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
+EXPORT_NOTICE = "Export may contain sensitive prompts, reports and paths."
 _TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
 
 
@@ -223,9 +225,9 @@ def _next_numbered_path(directory: Path, prefix: str, suffix: str) -> tuple[int,
         num += 1
 
 
-def _collect_repo_snapshot(repo: str | Path) -> dict[str, Any]:
+def _collect_repo_snapshot(repo: str | Path, *, include_hashes: bool = True) -> dict[str, Any]:
     try:
-        return collect_snapshot(repo)
+        return collect_snapshot(repo, include_hashes=include_hashes)
     except GitError as exc:
         raise StoreError(str(exc)) from exc
 
@@ -251,6 +253,7 @@ def create_task(
     allowed: list[str] | None = None,
     excluded: list[str] | None = None,
     no_snapshot: bool = False,
+    no_hash: bool = False,
     actor: str = "unknown",
 ) -> dict[str, Any]:
     """Create a new task, write ``task.json``, and optionally capture a baseline snapshot."""
@@ -260,7 +263,7 @@ def create_task(
         snap_data: dict[str, Any] | None = None
         base_commit: str | None = None
     else:
-        snap_data = _collect_repo_snapshot(repo)
+        snap_data = _collect_repo_snapshot(repo, include_hashes=not no_hash)
         base_commit = snap_data["repository"]["head"]
         root_commits = snap_data["repository"]["root_commits"]
 
@@ -337,6 +340,7 @@ def record_snapshot(
     label: str,
     note: str | None = None,
     force: bool = False,
+    no_hash: bool = False,
     actor: str = "unknown",
 ) -> dict[str, Any]:
     """Collect a workspace snapshot for *task_id* and record its sha256."""
@@ -346,7 +350,7 @@ def record_snapshot(
     tdir = _task_dir(store_dir, task_id)
     task_record = _read_json(tdir / "task.json")
 
-    snap_data = _collect_repo_snapshot(repo)
+    snap_data = _collect_repo_snapshot(repo, include_hashes=not no_hash)
     task_roots = task_record.get("root_commits") or []
     snap_roots = snap_data["repository"]["root_commits"] or []
     mismatch = bool(task_roots) and (snap_roots != task_roots)
@@ -673,6 +677,68 @@ def record_verdict(
         "verdict": verdict,
         "reviewer": reviewer,
         "seq": ev["seq"],
+    }
+
+
+def export_task(
+    store_dir: Path,
+    *,
+    task_id: str,
+    out_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Export *task_id* directory and ``manifest.json`` into a deterministic zip archive."""
+    tdir = _task_dir(store_dir, task_id)
+    exported_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if out_path is not None:
+        zip_path = Path(os.path.abspath(os.fspath(out_path)))
+    else:
+        zip_path = store_dir / "exports" / f"{task_id}-{exported_at}.zip"
+
+    try:
+        zip_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StoreError(f"cannot create export directory {zip_path.parent}: {exc}") from exc
+
+    files = sorted(
+        (p for p in tdir.rglob("*") if p.is_file()),
+        key=lambda p: p.relative_to(tdir).as_posix(),
+    )
+    manifest_files: list[dict[str, Any]] = []
+    for fpath in files:
+        rel = fpath.relative_to(tdir).as_posix()
+        data = fpath.read_bytes()
+        manifest_files.append({
+            "path": f"{task_id}/{rel}",
+            "sha256": _sha256_bytes(data),
+            "size": len(data),
+        })
+
+    manifest = {
+        "task_id": task_id,
+        "exported_at": _utc_now(),
+        "tool_version": VERSION,
+        "store_version": STORE_VERSION,
+        "files": manifest_files,
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+
+    fixed_dt = (2026, 1, 1, 0, 0, 0)
+    try:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for fpath in files:
+                rel = fpath.relative_to(tdir).as_posix()
+                info = zipfile.ZipInfo(f"{task_id}/{rel}", date_time=fixed_dt)
+                zf.writestr(info, fpath.read_bytes())
+            m_info = zipfile.ZipInfo("manifest.json", date_time=fixed_dt)
+            zf.writestr(m_info, manifest_bytes)
+    except OSError as exc:
+        raise StoreError(f"failed to write export zip {zip_path}: {exc}") from exc
+
+    return {
+        "task_id": task_id,
+        "export_file": str(zip_path),
+        "file_count": len(manifest_files),
+        "exported_at": manifest["exported_at"],
     }
 
 

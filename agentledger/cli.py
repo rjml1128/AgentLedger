@@ -9,12 +9,14 @@ from typing import Any
 
 from agentledger.snapshot import GitError
 from agentledger.store import (
+    EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
     StoreError,
     VALID_DISPATCH_STATES,
     VALID_SNAPSHOT_LABELS,
     VALID_VERDICTS,
     create_task,
+    export_task,
     import_report,
     list_tasks,
     record_dispatch,
@@ -56,6 +58,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--allowed", nargs="*", default=[], help="Allowed scope paths")
     p_new.add_argument("--excluded", nargs="*", default=[], help="Excluded scope paths")
     p_new.add_argument("--no-snapshot", action="store_true", help="Skip automatic baseline snapshot")
+    p_new.add_argument("--no-hash", action="store_true", help="Disable content hashing in baseline snapshot")
 
     p_prompt = task_sub.add_parser("prompt", help="Store verbatim prompt bytes for a task.")
     _add_common_options(p_prompt, suppress_defaults=True)
@@ -94,6 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--label", required=True, choices=VALID_SNAPSHOT_LABELS, help="Snapshot label")
     p_snap.add_argument("--note", default=None, help="Optional note")
     p_snap.add_argument("--force", action="store_true", help="Allow snapshot from a different repository")
+    p_snap.add_argument("--no-hash", action="store_true", help="Disable content hashing in snapshot")
 
     # verify ...
     p_verify = subparsers.add_parser("verify", help="Mechanically verify a report against snapshots.")
@@ -102,6 +106,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--report", type=int, default=None, help="Report number (default: latest)")
     p_verify.add_argument("--baseline", type=int, default=None, help="Baseline snapshot number (default: latest)")
     p_verify.add_argument("--end", type=int, default=None, help="End snapshot number (default: latest)")
+
+    # export ...
+    p_export = subparsers.add_parser("export", help="Export a task directory and manifest to a zip archive.")
+    _add_common_options(p_export, suppress_defaults=True)
+    p_export.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_export.add_argument("--out", default=None, help="Output zip file path")
 
     # report ...
     report_parser = subparsers.add_parser("report", help="Manage executor/human reports.")
@@ -189,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
                     allowed=args.allowed,
                     excluded=args.excluded,
                     no_snapshot=args.no_snapshot,
+                    no_hash=args.no_hash,
                     actor=args.actor,
                 )
                 if args.json:
@@ -278,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                 label=args.label,
                 note=args.note,
                 force=args.force,
+                no_hash=args.no_hash,
                 actor=args.actor,
             )
             if args.json:
@@ -303,6 +315,16 @@ def main(argv: list[str] | None = None) -> int:
                     f"Verified {res['task_id']}: {res['verification_id']} "
                     f"ceiling={res['mechanical_ceiling']} counts={res['counts']}"
                 )
+            return 0
+
+        if args.command == "export":
+            res = export_task(store_dir, task_id=args.task_id, out_path=args.out)
+            if args.json:
+                _print_json(res)
+                print(EXPORT_NOTICE, file=sys.stderr)
+            else:
+                print(f"Exported {res['task_id']} ({res['file_count']} files): {res['export_file']}")
+                print(EXPORT_NOTICE)
             return 0
 
         if args.command == "report" and args.report_command == "import":

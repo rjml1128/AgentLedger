@@ -26,14 +26,34 @@ def git(args: list[str], cwd: Path, *, check: bool = True) -> bytes:
     return result.stdout
 
 
+_TEMPLATE_DIR: tempfile.TemporaryDirectory[str] | None = None
+_TEMPLATE_REPO: Path | None = None
+
+
+def _get_template_repo() -> Path:
+    global _TEMPLATE_DIR, _TEMPLATE_REPO
+    if _TEMPLATE_REPO is None:
+        _TEMPLATE_DIR = tempfile.TemporaryDirectory()
+        tpl = Path(_TEMPLATE_DIR.name) / "tpl"
+        tpl.mkdir(parents=True, exist_ok=True)
+        git(["init", "-b", "main"], tpl)
+        (tpl / "base.txt").write_text("base\n", encoding="utf-8")
+        git(["add", "base.txt"], tpl)
+        git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], tpl)
+        _TEMPLATE_REPO = tpl
+    return _TEMPLATE_REPO
+
+
 def init_repo(root: Path, *, branch: str = "main", commit: bool = True) -> Path:
+    if commit and branch == "main":
+        shutil.copytree(_get_template_repo(), root, dirs_exist_ok=True)
+        return root
+    root.mkdir(parents=True, exist_ok=True)
     git(["init", "-b", branch], root)
-    git(["config", "user.name", "AgentLedger Test"], root)
-    git(["config", "user.email", "agentledger-test@example.invalid"], root)
     if commit:
         (root / "base.txt").write_text("base\n", encoding="utf-8")
         git(["add", "base.txt"], root)
-        git(["commit", "-m", "initial"], root)
+        git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], root)
     return root
 
 
@@ -302,6 +322,43 @@ class SnapshotIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(GitError):
                 collect_snapshot(tmp)
+
+    def test_content_hashes_raw_bytes_and_no_hash(self):
+        import unittest.mock
+        import agentledger.snapshot as snap_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(Path(tmp))
+            crlf_file = root / "crlf.txt"
+            crlf_file.write_bytes(b"line1\r\nline2\r\n")
+            s1 = collect_snapshot(root)
+            s2 = collect_snapshot(root)
+            h1 = s1["current_worktree"]["content_hashes"]["crlf.txt"]
+            h2 = s2["current_worktree"]["content_hashes"]["crlf.txt"]
+            self.assertEqual(h1, h2)
+            self.assertEqual(h1["sha256"], hashlib.sha256(b"line1\r\nline2\r\n").hexdigest())
+            self.assertEqual(h1["size"], 14)
+
+            crlf_file.write_bytes(b"line1\r\nline3\r\n")
+            s3 = collect_snapshot(root)
+            self.assertNotEqual(s3["current_worktree"]["content_hashes"]["crlf.txt"]["sha256"], h1["sha256"])
+
+            no_hash_snap = collect_snapshot(root, include_hashes=False)
+            self.assertFalse(no_hash_snap["hash_policy"]["enabled"])
+            self.assertNotIn("content_hashes", no_hash_snap["current_worktree"])
+
+            # Limits: too_large and limit skipped entries
+            (root / "big.bin").write_bytes(b"0123456789")
+            with unittest.mock.patch.object(snap_mod, "MAX_HASH_FILE_BYTES", 5):
+                s_big = collect_snapshot(root)
+                self.assertEqual(s_big["current_worktree"]["content_hashes"]["big.bin"], {"skipped": "too_large"})
+
+            with unittest.mock.patch.object(snap_mod, "MAX_HASH_FILES", 1):
+                s_lim = collect_snapshot(root)
+                self.assertTrue(s_lim["current_worktree"]["content_hashes_truncated"])
+                self.assertTrue(
+                    any(v == {"skipped": "limit"} for v in s_lim["current_worktree"]["content_hashes"].values())
+                )
 
 
 if __name__ == "__main__":

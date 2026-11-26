@@ -1,13 +1,13 @@
 """Mechanical verification of executor reports against workspace snapshots.
 
 Compares claimed file changes from an imported report against baseline and end
-workspace snapshots (and read-only ``git diff`` when HEAD moved). Issues no
-verdict; computes ``mechanical_ceiling`` only.
+workspace snapshots (and read-only ``git diff`` when HEAD moved). Uses
+``content_hashes`` when available to resolve pre-existing dirty files. Issues
+no verdict; computes ``mechanical_ceiling`` only.
 """
 from __future__ import annotations
 
 import fnmatch
-import json
 import os
 import re
 from pathlib import Path
@@ -18,7 +18,6 @@ from agentledger.store import (
     StoreError,
     _append_event,
     _next_numbered_path,
-    _read_events,
     _read_json,
     _task_dir,
     _utc_now,
@@ -27,7 +26,6 @@ from agentledger.store import (
     ensure_store,
 )
 
-_HEADING_RE = re.compile(r"^(?:#{1,6}\s+|(\d+)\.\s+)(.+?)\s*$")
 _ACTION_LINE_RE = re.compile(
     r"^(?:[-*]\s+)?(created|modified|deleted|renamed)\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
@@ -35,6 +33,16 @@ _ACTION_LINE_RE = re.compile(
 _BARE_BULLET_RE = re.compile(r"^[-*]\s+(.+?)\s*$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _TRAILING_NOTE_RE = re.compile(r"\s*\([^)]*\)\s*$")
+
+_FILES_HEADING_RE = re.compile(
+    r"^(?:files?\s+(?:changed|created|modified)(?:\s*/\s*(?:changed|created|modified))*|(?:created|modified)\s+files?)$",
+    re.IGNORECASE,
+)
+_PLAIN_SECTION_RE = re.compile(
+    r"^(?:start\s+state|commands?\s+run|tests?|deviations?|not\s+verified(?:\s*/\s*not\s+done)?|"
+    r"not\s+done|unfinished\s+work|open\s+risks?|confirmation|files?\s+changed|files?\s+created)$",
+    re.IGNORECASE,
+)
 
 
 def normalize_rel_path(path: str) -> str:
@@ -82,6 +90,40 @@ def scope_matches(entry: str, path: str) -> bool:
     return fnmatch.fnmatchcase(p_cmp, e_cmp)
 
 
+def _normalize_heading_candidate(line: str) -> tuple[bool, str]:
+    """Return (is_hash_heading, normalized_heading_text)."""
+    s = line.strip()
+    is_hash = s.startswith("#")
+    s = s.lstrip("#").strip()
+    s = re.sub(r"^\d+[.)]\s*", "", s)
+    s = s.strip("*_`").strip()
+    if s.endswith(":"):
+        s = s[:-1].strip("*_`").strip()
+    return is_hash, s
+
+
+def _classify_heading(line: str) -> str | None:
+    """Return normalized heading name if *line* is a section heading, else None."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    is_hash, candidate = _normalize_heading_candidate(stripped)
+    if is_hash:
+        return candidate or None
+    if len(candidate) > 60:
+        return None
+    # Plain line: must not have ':' followed by a path/value (trailing ':' already stripped).
+    if re.search(r":\s*\S", stripped):
+        return None
+    if _FILES_HEADING_RE.match(candidate) or _PLAIN_SECTION_RE.match(candidate):
+        return candidate
+    return None
+
+
+def _is_files_heading(heading: str) -> bool:
+    return bool(_FILES_HEADING_RE.match(heading.strip()))
+
+
 def parse_report(text: str) -> dict[str, Any]:
     """Parse the Files section and collect unverified non-file claims."""
     lines = text.splitlines()
@@ -90,11 +132,11 @@ def parse_report(text: str) -> dict[str, Any]:
     current_body: list[str] = []
 
     for line in lines:
-        m = _HEADING_RE.match(line.strip())
-        if m:
+        heading = _classify_heading(line)
+        if heading is not None:
             if current_heading is not None:
                 sections.append((current_heading, current_body))
-            current_heading = m.group(2).strip()
+            current_heading = heading
             current_body = []
         elif current_heading is not None:
             current_body.append(line)
@@ -105,8 +147,7 @@ def parse_report(text: str) -> dict[str, Any]:
     unverified_claims: list[dict[str, str]] = []
 
     for heading, body in sections:
-        h_low = heading.lower()
-        if "files" in h_low and any(w in h_low for w in ("changed", "created", "modified")):
+        if _is_files_heading(heading):
             if files_body is None:
                 files_body = body
             continue
@@ -136,8 +177,9 @@ def parse_report(text: str) -> dict[str, Any]:
         stripped = raw_line.strip()
         if not stripped:
             continue
+        if stripped.startswith("(") or stripped.lower().startswith("note:") or stripped.lower().startswith("note "):
+            continue
 
-        # Handle explicit external-path lines (e.g. "External temp files (...): %TEMP%\a, %TEMP%\b")
         if stripped.lower().startswith("external") and ":" in stripped:
             _, _, rhs = stripped.partition(":")
             for part in rhs.split(","):
@@ -200,6 +242,16 @@ def _extract_dirty_paths(snapshot: dict[str, Any]) -> dict[str, str]:
             norm = normalize_rel_path(p)
             result[_path_key(norm)] = norm
     return result
+
+
+def _extract_content_hashes(snapshot: dict[str, Any]) -> dict[str, str]:
+    """Return mapping of normalized path key -> sha256 hex for hashed entries."""
+    raw = snapshot.get("current_worktree", {}).get("content_hashes") or {}
+    out: dict[str, str] = {}
+    for p, entry in raw.items():
+        if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+            out[_path_key(p)] = entry["sha256"]
+    return out
 
 
 def _select_numbered_file(directory: Path, prefix: str, suffix: str, number: int | None) -> Path | None:
@@ -281,6 +333,10 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_violations"]],
         *(["- (none)"] if not v["scope_violations"] else []),
         "",
+        "## Scope Unknown (Ambiguous Pre-existing) [derived]",
+        *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_unknown"]],
+        *(["- (none)"] if not v["scope_unknown"] else []),
+        "",
         "## Unverified Non-File Claims [reported]",
         *[f"- [{c['section']}] {c['claim']} -> {c['status']}" for c in v["unverified_claims"]],
         *(["- (none)"] if not v["unverified_claims"] else []),
@@ -329,6 +385,8 @@ def verify_task(
 
     baseline_dirty = _extract_dirty_paths(baseline_snap) if baseline_snap else {}
     end_dirty = _extract_dirty_paths(end_snap) if end_snap else {}
+    baseline_hashes = _extract_content_hashes(baseline_snap) if baseline_snap else {}
+    end_hashes = _extract_content_hashes(end_snap) if end_snap else {}
 
     if end_snap and end_snap.get("current_worktree", {}).get("changes_truncated"):
         warnings.append("end snapshot path list was truncated")
@@ -348,10 +406,20 @@ def verify_task(
     end_observed.update(committed_map)
 
     new_or_changed: dict[str, str] = {}
+    change_reasons: dict[str, str] = {}
     ambiguous_preexisting: dict[str, str] = {}
     for k, p in end_observed.items():
-        if k in baseline_dirty and k in end_dirty:
-            ambiguous_preexisting[k] = p
+        if k in baseline_dirty and k in end_dirty and k not in committed_map:
+            b_sha = baseline_hashes.get(k)
+            e_sha = end_hashes.get(k)
+            if b_sha and e_sha:
+                if b_sha == e_sha:
+                    # Identical content at baseline and end -> unchanged; exclude from changed & scope.
+                    continue
+                new_or_changed[k] = p
+                change_reasons[k] = "modified while already dirty"
+            else:
+                ambiguous_preexisting[k] = p
         else:
             new_or_changed[k] = p
 
@@ -385,13 +453,16 @@ def verify_task(
         else:
             status = "contradicted"
 
-        claim_evaluations.append({
+        ev_entry: dict[str, Any] = {
             "action": c_action,
             "path": c_path,
             "classification": cls,
             "status": status,
             "provenance": "derived",
-        })
+        }
+        if c_key in change_reasons:
+            ev_entry["reason"] = change_reasons[c_key]
+        claim_evaluations.append(ev_entry)
 
     unreported_changes = sorted(
         p for k, p in new_or_changed.items() if k not in claimed_keys
@@ -400,11 +471,19 @@ def verify_task(
     allowed = task_record.get("scope", {}).get("allowed") or []
     excluded = task_record.get("scope", {}).get("excluded") or []
     scope_violations: list[dict[str, str]] = []
-    for k, p in sorted({**new_or_changed, **ambiguous_preexisting}.items(), key=lambda kv: kv[1]):
+    scope_unknown: list[dict[str, str]] = []
+
+    for k, p in sorted(new_or_changed.items(), key=lambda kv: kv[1]):
         if excluded and any(scope_matches(ex, p) for ex in excluded):
             scope_violations.append({"path": p, "reason": "matches excluded scope", "provenance": "derived"})
         elif allowed and not any(scope_matches(al, p) for al in allowed):
             scope_violations.append({"path": p, "reason": "outside allowed scope", "provenance": "derived"})
+
+    for k, p in sorted(ambiguous_preexisting.items(), key=lambda kv: kv[1]):
+        if excluded and any(scope_matches(ex, p) for ex in excluded):
+            scope_unknown.append({"path": p, "reason": "ambiguous pre-existing in excluded scope", "provenance": "derived"})
+        elif allowed and not any(scope_matches(al, p) for al in allowed):
+            scope_unknown.append({"path": p, "reason": "ambiguous pre-existing outside allowed scope", "provenance": "derived"})
 
     staged_at_end = bool(
         end_snap and (end_snap.get("current_worktree", {}).get("change_counts", {}).get("staged", 0) > 0)
@@ -438,10 +517,16 @@ def verify_task(
             reasons.append(f"{len(contradictions)} contradicted file claim(s)")
         if scope_violations:
             reasons.append(f"{len(scope_violations)} scope violation(s)")
+    elif ambiguous_preexisting or scope_unknown:
+        ceiling = "no_objections_with_unknowns"
+        if ambiguous_preexisting:
+            reasons.append(f"{len(ambiguous_preexisting)} ambiguous pre-existing path(s) without comparable hashes")
+        if scope_unknown:
+            reasons.append(f"{len(scope_unknown)} ambiguous path(s) outside allowed/in excluded scope")
     else:
         ceiling = "no_mechanical_objections"
         reasons.append(
-            "no contradicted file claims or scope violations; acceptance criteria were not evaluated"
+            "no contradicted file claims, scope violations, or ambiguous pre-existing paths; acceptance criteria were not evaluated"
         )
 
     counts = {
@@ -450,6 +535,8 @@ def verify_task(
         "unverifiable": sum(1 for c in claim_evaluations if c["status"] == "unverifiable"),
         "unreported": len(unreported_changes),
         "scope_violations": len(scope_violations),
+        "scope_unknown": len(scope_unknown),
+        "ambiguous_preexisting": len(ambiguous_preexisting),
         "unverified_non_file_claims": len(parsed["unverified_claims"]),
     }
 
@@ -474,6 +561,7 @@ def verify_task(
         "claim_evaluations": claim_evaluations,
         "unreported_changes": unreported_changes,
         "scope_violations": scope_violations,
+        "scope_unknown": scope_unknown,
         "unverified_claims": parsed["unverified_claims"],
         "warnings": warnings,
         "counts": counts,

@@ -23,6 +23,9 @@ DEFAULT_MAX_PATHS = 50
 DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024
 MAX_BRANCHES = 200
 MAX_WORKTREES = 50
+HASH_ALGORITHM = "sha256"
+MAX_HASH_FILES = 2000
+MAX_HASH_FILE_BYTES = 20 * 1024 * 1024
 
 
 class GitError(RuntimeError):
@@ -129,10 +132,72 @@ def parse_porcelain_v2(output: bytes | str) -> dict[str, Any]:
     return {"branch": branch, "changes": changes}
 
 
+def _hash_worktree_files(
+    worktree_path: str,
+    relevant: list[dict[str, str]],
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Hash existing changed/untracked files (raw bytes, no newline normalization)."""
+    hashes: dict[str, dict[str, Any]] = {}
+    hashed_count = 0
+    truncated = False
+    for item in relevant:
+        rel_path = item.get("path", "")
+        if not rel_path or rel_path in hashes:
+            continue
+        full_path = os.path.join(worktree_path, rel_path)
+        if os.path.islink(full_path):
+            if hashed_count >= MAX_HASH_FILES:
+                truncated = True
+                if len(hashes) < MAX_HASH_FILES + 50:
+                    hashes[rel_path] = {"skipped": "limit"}
+                continue
+            try:
+                target_bytes = os.readlink(full_path).encode("utf-8", errors="surrogateescape")
+                hashes[rel_path] = {
+                    "sha256": hashlib.sha256(target_bytes).hexdigest(),
+                    "size": len(target_bytes),
+                    "symlink": True,
+                }
+                hashed_count += 1
+            except OSError:
+                hashes[rel_path] = {"skipped": "unreadable"}
+            continue
+
+        if not os.path.lexists(full_path) or os.path.isdir(full_path):
+            continue
+
+        if hashed_count >= MAX_HASH_FILES:
+            truncated = True
+            if len(hashes) < MAX_HASH_FILES + 50:
+                hashes[rel_path] = {"skipped": "limit"}
+            continue
+
+        try:
+            st = os.lstat(full_path)
+            if st.st_size > MAX_HASH_FILE_BYTES:
+                hashes[rel_path] = {"skipped": "too_large"}
+                continue
+            h = hashlib.sha256()
+            size = 0
+            with open(full_path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                    size += len(chunk)
+            hashes[rel_path] = {"sha256": h.hexdigest(), "size": size}
+            hashed_count += 1
+        except OSError:
+            hashes[rel_path] = {"skipped": "unreadable"}
+    return hashes, truncated
+
+
 def _status_summary(
     worktree_path: str,
     *,
     max_paths: int | None,
+    include_hashes: bool = True,
 ) -> dict[str, Any]:
     result = git([
         "-C", worktree_path,
@@ -151,7 +216,7 @@ def _status_summary(
     unstaged_count = sum(1 for item in relevant if item["kind"] not in {"untracked"} and item.get("xy", "..")[1] not in {".", "?"})
     untracked_count = sum(1 for item in relevant if item["kind"] == "untracked")
     selected = relevant if max_paths is None else relevant[:max_paths]
-    return {
+    summary: dict[str, Any] = {
         "status_collected": True,
         "status_headers": parsed["branch"],
         "changes": selected,
@@ -163,6 +228,11 @@ def _status_summary(
         },
         "changes_truncated": len(selected) < len(relevant),
     }
+    if include_hashes:
+        content_hashes, hashes_truncated = _hash_worktree_files(worktree_path, relevant)
+        summary["content_hashes"] = content_hashes
+        summary["content_hashes_truncated"] = hashes_truncated
+    return summary
 
 
 def _worktree_records(repo_root: str) -> list[dict[str, Any]]:
@@ -263,6 +333,7 @@ def collect_snapshot(
     *,
     max_paths: int | None = DEFAULT_MAX_PATHS,
     include_absolute_paths: bool = False,
+    include_hashes: bool = True,
 ) -> dict[str, Any]:
     requested = os.fspath(path)
     bare = git(["-C", requested, "rev-parse", "--is-bare-repository"], check=False)
@@ -310,7 +381,7 @@ def collect_snapshot(
         if wt.get("prunable") or not os.path.isdir(wt_path):
             wt.update({"status_collected": False, "status_error": "worktree is prunable or path is unavailable"})
         else:
-            wt.update(_status_summary(wt_path, max_paths=max_paths))
+            wt.update(_status_summary(wt_path, max_paths=max_paths, include_hashes=include_hashes))
         worktrees.append(wt)
         if is_current:
             current_worktree = wt
@@ -363,6 +434,13 @@ def collect_snapshot(
         "branch_inventory": branch_summary,
         "current_worktree": current_worktree,
         "stashes": {"count": stash_count, "contents_included": False},
+        "hash_policy": {
+            "enabled": include_hashes,
+            "algorithm": HASH_ALGORITHM,
+            "max_files_per_worktree": MAX_HASH_FILES,
+            "max_file_bytes": MAX_HASH_FILE_BYTES,
+            "mode": "raw bytes",
+        },
         "limitations": [
             "Remote-tracking refs are only locally available refs and may be stale; no fetch or network query was performed.",
             "Commits classified as local-only are not reachable from locally available refs/remotes/* refs at collection time.",
@@ -400,6 +478,14 @@ def _bounded_payload(snapshot: dict[str, Any], max_bytes: int, *, pretty: bool =
     if len(payload.encode("utf-8")) <= max_bytes:
         return payload, True
 
+    for wt in snapshot.get("worktrees", []):
+        if isinstance(wt.get("content_hashes"), dict) and wt["content_hashes"]:
+            wt["content_hashes"] = {}
+            wt["content_hashes_truncated"] = True
+    payload = encode()
+    if len(payload.encode("utf-8")) <= max_bytes:
+        return payload, True
+
     for key in ("branches", "worktrees"):
         values = snapshot.get(key)
         if isinstance(values, list) and values:
@@ -422,6 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pretty", action="store_true", help="Indent JSON for readability (default is compact)")
     parser.add_argument("--full", action="store_true", help="Include all changed paths; output is no longer paste-size bounded")
     parser.add_argument("--include-absolute-paths", action="store_true", help="Include absolute repository and worktree paths (may expose usernames and local layout)")
+    parser.add_argument("--no-hash", action="store_true", help="Disable SHA-256 content hashing of changed/untracked files")
     parser.add_argument("--max-output-bytes", type=int, default=DEFAULT_MAX_OUTPUT_BYTES, help=f"Maximum default JSON output size (default: {DEFAULT_MAX_OUTPUT_BYTES})")
     args = parser.parse_args(argv)
     if args.max_output_bytes < 1024 and not args.full:
@@ -431,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
             args.path,
             max_paths=None if args.full else DEFAULT_MAX_PATHS,
             include_absolute_paths=args.include_absolute_paths,
+            include_hashes=not args.no_hash,
         )
         if args.full:
             payload = json.dumps(snapshot, ensure_ascii=True, indent=2 if args.pretty else None, separators=None if args.pretty else (",", ":"))

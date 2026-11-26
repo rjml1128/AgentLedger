@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -8,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
-from agentledger.store import SENSITIVE_DATA_NOTICE
+from agentledger.cli import main as cli_main
+from agentledger.store import EXPORT_NOTICE, SENSITIVE_DATA_NOTICE
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT = shutil.which("git")
@@ -29,15 +33,39 @@ def git(args: list[str], cwd: Path) -> bytes:
     return result.stdout
 
 
+_TEMPLATE_DIR: tempfile.TemporaryDirectory[str] | None = None
+_TEMPLATE_REPO: Path | None = None
+
+
+def _get_template_repo() -> Path:
+    global _TEMPLATE_DIR, _TEMPLATE_REPO
+    if _TEMPLATE_REPO is None:
+        _TEMPLATE_DIR = tempfile.TemporaryDirectory()
+        tpl = Path(_TEMPLATE_DIR.name) / "tpl"
+        tpl.mkdir(parents=True, exist_ok=True)
+        git(["init", "-b", "main"], tpl)
+        (tpl / "app.py").write_text("print('hello')\n", encoding="utf-8")
+        git(["add", "app.py"], tpl)
+        git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], tpl)
+        _TEMPLATE_REPO = tpl
+    return _TEMPLATE_REPO
+
+
 def init_repo(root: Path, *, branch: str = "main") -> Path:
+    if branch == "main":
+        shutil.copytree(_get_template_repo(), root, dirs_exist_ok=True)
+        return root
     root.mkdir(parents=True, exist_ok=True)
     git(["init", "-b", branch], root)
-    git(["config", "user.name", "AgentLedger Test"], root)
-    git(["config", "user.email", "agentledger-test@example.invalid"], root)
     (root / "app.py").write_text("print('hello')\n", encoding="utf-8")
     git(["add", "app.py"], root)
-    git(["commit", "-m", "initial"], root)
+    git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], root)
     return root
+
+
+class _BytesStdin:
+    def __init__(self, data: bytes) -> None:
+        self.buffer = io.BytesIO(data)
 
 
 def run_cli(
@@ -47,19 +75,29 @@ def run_cli(
     stdin_bytes: bytes | None = None,
     env_extra: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    env = os.environ.copy()
-    existing_pp = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = str(REPO_ROOT) if not existing_pp else f"{REPO_ROOT}{os.pathsep}{existing_pp}"
-    if env_extra:
-        env.update(env_extra)
-    return subprocess.run(
-        [sys.executable, "-m", "agentledger", *args],
-        cwd=cwd or REPO_ROOT,
-        input=stdin_bytes,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    old_env = os.environ.copy()
+    old_stdin = sys.stdin
+    try:
+        if env_extra:
+            os.environ.update(env_extra)
+        if stdin_bytes is not None:
+            sys.stdin = _BytesStdin(stdin_bytes)  # type: ignore[assignment]
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            try:
+                rc = cli_main(args)
+            except SystemExit as exc:
+                rc = int(exc.code) if isinstance(exc.code, int) else 2
+    finally:
+        sys.stdin = old_stdin
+        os.environ.clear()
+        os.environ.update(old_env)
+    return subprocess.CompletedProcess(
+        args=args,
+        returncode=rc,
+        stdout=out_buf.getvalue().encode("utf-8"),
+        stderr=err_buf.getvalue().encode("utf-8"),
     )
 
 
@@ -328,6 +366,38 @@ class TaskStoreTests(unittest.TestCase):
                 json.loads(r_show_before.stdout.decode("utf-8"))["task_id"],
                 json.loads(r_show_after.stdout.decode("utf-8"))["task_id"],
             )
+
+    def test_export_zip_manifest_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            store = Path(tmp) / "store"
+            r_new = run_cli(["task", "new", "--repo", str(repo), "--store", str(store), "--title", "Exp", "--objective", "Export"])
+            self.assertEqual(r_new.returncode, 0)
+            before_status = git(["status", "--porcelain=v2"], repo)
+
+            r_exp = run_cli(["export", "TASK-0001", "--repo", str(repo), "--store", str(store)])
+            self.assertEqual(r_exp.returncode, 0, r_exp.stderr.decode(errors="replace"))
+            out = r_exp.stdout.decode("utf-8")
+            self.assertIn(EXPORT_NOTICE, out)
+            self.assertEqual(git(["status", "--porcelain=v2"], repo), before_status)
+
+            zips = list((store / "exports").glob("TASK-0001-*.zip"))
+            self.assertEqual(len(zips), 1)
+            with zipfile.ZipFile(zips[0], "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("manifest.json", names)
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                self.assertEqual(manifest["store_version"], 1)
+                self.assertEqual(manifest["task_id"], "TASK-0001")
+                for entry in manifest["files"]:
+                    self.assertIn(entry["path"], names)
+                    data = zf.read(entry["path"])
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), entry["sha256"])
+                    self.assertEqual(len(data), entry["size"])
+
+            r_bad = run_cli(["export", "TASK-9999", "--repo", str(repo), "--store", str(store)])
+            self.assertEqual(r_bad.returncode, 2)
+            self.assertNotIn("Traceback", r_bad.stderr.decode("utf-8"))
 
 
 if __name__ == "__main__":

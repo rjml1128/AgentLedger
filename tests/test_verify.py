@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from agentledger.cli import main as cli_main
 from agentledger.verify import parse_report, scope_matches
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -28,32 +30,57 @@ def git(args: list[str], cwd: Path) -> bytes:
     return result.stdout
 
 
+_TEMPLATE_DIR: tempfile.TemporaryDirectory[str] | None = None
+_TEMPLATE_REPO: Path | None = None
+
+
+def _get_template_repo() -> Path:
+    global _TEMPLATE_DIR, _TEMPLATE_REPO
+    if _TEMPLATE_REPO is None:
+        _TEMPLATE_DIR = tempfile.TemporaryDirectory()
+        tpl = Path(_TEMPLATE_DIR.name) / "tpl"
+        tpl.mkdir(parents=True, exist_ok=True)
+        git(["init", "-b", "main"], tpl)
+        (tpl / "allowed_dir").mkdir(exist_ok=True)
+        (tpl / "allowed_dir" / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (tpl / "excluded_dir").mkdir(exist_ok=True)
+        (tpl / "excluded_dir" / "secret.txt").write_text("secret\n", encoding="utf-8")
+        (tpl / "other.txt").write_text("other\n", encoding="utf-8")
+        git(["add", "."], tpl)
+        git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], tpl)
+        _TEMPLATE_REPO = tpl
+    return _TEMPLATE_REPO
+
+
 def init_repo(root: Path, *, branch: str = "main") -> Path:
+    if branch == "main":
+        shutil.copytree(_get_template_repo(), root, dirs_exist_ok=True)
+        return root
     root.mkdir(parents=True, exist_ok=True)
     git(["init", "-b", branch], root)
-    git(["config", "user.name", "AgentLedger Test"], root)
-    git(["config", "user.email", "agentledger-test@example.invalid"], root)
     (root / "allowed_dir").mkdir(exist_ok=True)
     (root / "allowed_dir" / "a.py").write_text("a = 1\n", encoding="utf-8")
     (root / "excluded_dir").mkdir(exist_ok=True)
     (root / "excluded_dir" / "secret.txt").write_text("secret\n", encoding="utf-8")
     (root / "other.txt").write_text("other\n", encoding="utf-8")
     git(["add", "."], root)
-    git(["commit", "-m", "initial"], root)
+    git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], root)
     return root
 
 
 def run_cli(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
-    env = os.environ.copy()
-    existing_pp = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = str(REPO_ROOT) if not existing_pp else f"{REPO_ROOT}{os.pathsep}{existing_pp}"
-    return subprocess.run(
-        [sys.executable, "-m", "agentledger", *args],
-        cwd=cwd or REPO_ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        try:
+            rc = cli_main(args)
+        except SystemExit as exc:
+            rc = int(exc.code) if isinstance(exc.code, int) else 2
+    return subprocess.CompletedProcess(
+        args=args,
+        returncode=rc,
+        stdout=out_buf.getvalue().encode("utf-8"),
+        stderr=err_buf.getvalue().encode("utf-8"),
     )
 
 
@@ -184,17 +211,84 @@ class VerifyAndVerdictTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = init_repo(Path(tmp) / "repo")
             (repo / "allowed_dir" / "a.py").write_text("dirty before task\n", encoding="utf-8")
+            (repo / "other.txt").write_text("dirty out of scope before task\n", encoding="utf-8")
             store = Path(tmp) / "store"
-            tid = _setup_task(repo, store, allowed=["allowed_dir/"])
+            # Without hashes (--no-hash), pre-existing dirty files are ambiguous_preexisting.
+            res_new = run_cli(
+                ["task", "new", "--repo", str(repo), "--store", str(store), "--title", "NoHash", "--objective", "T", "--allowed", "allowed_dir/", "--no-hash"]
+            )
+            self.assertEqual(res_new.returncode, 0)
             (repo / "allowed_dir" / "a.py").write_text("edited again\n", encoding="utf-8")
-            report = "## Files changed\n- modified: allowed_dir/a.py\n"
-            _import_and_end(repo, store, tid, report)
-            res = run_cli(["verify", tid, "--repo", str(repo), "--store", str(store), "--json"])
+            rep_file = Path(tmp) / "report.md"
+            rep_file.write_text("## Files changed\n- modified: allowed_dir/a.py\n", encoding="utf-8")
+            run_cli(["report", "import", "TASK-0001", "--repo", str(repo), "--store", str(store), "--file", str(rep_file)])
+            run_cli(["snapshot", "--repo", str(repo), "--store", str(store), "--task", "TASK-0001", "--label", "end", "--no-hash"])
+
+            res = run_cli(["verify", "TASK-0001", "--repo", str(repo), "--store", str(store), "--json"])
             self.assertEqual(res.returncode, 0)
             data = json.loads(res.stdout.decode("utf-8"))
             self.assertIn("allowed_dir/a.py", data["ambiguous_preexisting"])
             self.assertEqual(data["claim_evaluations"][0]["status"], "unverifiable")
             self.assertEqual(data["counts"]["unverifiable"], 1)
+            self.assertEqual(data["scope_unknown"][0]["path"], "other.txt")
+            self.assertEqual(data["mechanical_ceiling"], "no_objections_with_unknowns")
+
+    def test_preexisting_untracked_resolved_with_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            untracked_out = repo / "preexisting_out_of_scope.txt"
+            untracked_out.write_text("untouched\n", encoding="utf-8")
+            store = Path(tmp) / "store"
+            tid = _setup_task(repo, store, allowed=["allowed_dir/"])
+            (repo / "allowed_dir" / "a.py").write_text("a = 2\n", encoding="utf-8")
+            _import_and_end(repo, store, tid, "## Files changed\n- modified: allowed_dir/a.py\n")
+
+            res1 = run_cli(["verify", tid, "--repo", str(repo), "--store", str(store), "--json"])
+            self.assertEqual(res1.returncode, 0)
+            d1 = json.loads(res1.stdout.decode("utf-8"))
+            self.assertEqual(d1["scope_violations"], [])
+            self.assertEqual(d1["mechanical_ceiling"], "no_mechanical_objections")
+
+            # Now edit the pre-existing out-of-scope file -> classified changed + scope violation.
+            untracked_out.write_text("edited!\n", encoding="utf-8")
+            run_cli(["snapshot", "--repo", str(repo), "--store", str(store), "--task", tid, "--label", "end"])
+            res2 = run_cli(["verify", tid, "--repo", str(repo), "--store", str(store), "--json"])
+            d2 = json.loads(res2.stdout.decode("utf-8"))
+            self.assertIn("preexisting_out_of_scope.txt", d2["observed_new_or_changed"])
+            self.assertEqual(d2["scope_violations"][0]["path"], "preexisting_out_of_scope.txt")
+            self.assertEqual(d2["mechanical_ceiling"], "needs_changes")
+
+    def test_tolerant_plain_heading_and_crlf_fixture(self):
+        plain_fixture = (
+            "Files changed\n\n"
+            "Checked against final git status --porcelain=v2 --branch (no discrepancies; the four pre-existing architecture/WORKSPACE_OBSERVATION_*.md files remain untracked):\n\n"
+            "created: agentledger/verify.py\n"
+            "created: skills/agentledger/templates/EXECUTOR_PROMPT_BOILERPLATE.md\n"
+            "created: skills/agentledger/templates/EXECUTOR_REPORT.md\n"
+            "created: tests/test_verify.py\n"
+            "modified: agentledger/store.py\n"
+            "modified: agentledger/cli.py\n"
+            "modified: docs/QUICKSTART.md\n"
+            "modified: tests/test_snapshot.py\n"
+            "modified: tests/test_store.py\n\n"
+            "(Note: python -m agentledger snapshot --task TASK-0001 --label end also wrote end-0002.json and appended snapshot_recorded inside .git/agentledger/tasks/TASK-0001/.)\n"
+            "Commands run\n"
+            "python -m agentledger task show TASK-0001 => exit 0\n"
+        )
+        p1 = parse_report(plain_fixture)
+        self.assertTrue(p1["claims_parsed"])
+        self.assertEqual(len(p1["claimed_files"]), 9)
+        self.assertEqual(sum(1 for c in p1["claimed_files"] if c["action"] == "modified"), 5)
+        self.assertEqual(sum(1 for c in p1["claimed_files"] if c["action"] == "created"), 4)
+        self.assertEqual(p1["external_paths"], [])
+        self.assertEqual(len(p1["unverified_claims"]), 1)
+
+        md_bullets = "## Files changed\r\n" + "\r\n".join(
+            f"- {c['action']}: {c['path']}" for c in p1["claimed_files"]
+        ) + "\r\n"
+        p2 = parse_report(md_bullets)
+        self.assertTrue(p2["claims_parsed"])
+        self.assertEqual(len(p2["claimed_files"]), 9)
 
     def test_committed_changes_between_baseline_and_end(self):
         with tempfile.TemporaryDirectory() as tmp:

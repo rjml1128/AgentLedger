@@ -32,10 +32,17 @@ python -m agentledger task show TASK-0001
 python -m agentledger task list
 
 # 7. Mechanically verify report claims against baseline and end snapshots
+#    Ceilings: unable_to_verify | needs_changes | no_objections_with_unknowns | no_mechanical_objections
 python -m agentledger verify TASK-0001
 
 # 8. Record a reviewer verdict (cannot be an executor named in dispatch/report)
 python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead
+
+# 9. Export a task directory and SHA-256 manifest to a zip archive
+python -m agentledger export TASK-0001
+
+# 10. Collect a standalone snapshot without content hashing (--no-hash)
+python scripts/agentledger-snapshot.py --no-hash
 ```
 
 ## T0 (Chat-Only) Compatibility
