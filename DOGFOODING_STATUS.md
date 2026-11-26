@@ -46,7 +46,7 @@ Executed by the Cline coding agent on the owner's machine (Python 3.15.0, Git 2.
 - Executor self-approval: `task verdict --reviewer worker-1` was refused (exit 2, "executor cannot approve own work") when worker-1 was the named executor.
 - Working tree untouched: no `agentledger` directory appeared in the scratch repository; its status showed only the intended changes.
 - Standalone collector: output contains `content_hashes`; with `--no-hash` it does not.
-- Not tested: writing to the default store location on Windows (`<git-dir>/agentledger` without `--store`). The earlier TASK-0001 and TASK-0002 records came from that default location, so it has been used on Windows, but not by this run. Unchanged-and-already-untracked paths at baseline (the false scope violations in the TASK-0001 verification) were not re-tested.
+- Not tested: writing to the default store location on Windows (`<git-dir>/agentledger` without `--store`). The earlier TASK-0001 and TASK-0002 records came from that default location, so it has been used on Windows, but not by this run. Unchanged-and-already-untracked paths at baseline (the false scope violations in the TASK-0001 verification) were not covered by this run; they were observed working in the live store's TASK-0003 verification (0 scope violations, 0 ambiguous) - see `dogfooding/RECORD_001_M1_TO_M31.md`.
 - Process note: a PowerShell `2>&1` pipe makes the run exit 1 even when every test passes, because unittest writes to stderr.
 - Local `main` had no upstream branch configured, so `git pull` failed; this is a local git setting, not a product issue.
 
