@@ -26,11 +26,11 @@ Cycle 1 (TASK-0001) is the only fully recorded one: baseline snapshot, exact pro
 
 These are failures of the process, not of the code, and they are the main lesson of this record.
 
-1. **TASK-0002 was never closed.** The store shows dispatch `attempted`, three snapshots, and no prompt, report, verification or verdict, although the work was committed. Its exact prompt existed only as a file outside the store, so the rule "preserve the exact prompt actually sent" was not met.
+1. **TASK-0002 was incomplete at export time.** The exported store showed dispatch `attempted`, three snapshots, and no prompt, report, verification or verdict, although the work was committed. **Correction (2026-11-26):** the live store has since been checked (AL-LEDGER-001) and already holds `prompt-0001.md` for TASK-0002 (sha256 `7b4a74d8...36c2`, 8,076 bytes), identical to the saved prompt file. The prompt was recorded after the export, so the earlier statement that it existed only outside the store was true of the export, not of the live store. Whether TASK-0002 has a report, verification or verdict in the live store is not yet confirmed.
 2. **Every event has `actor: unknown`.** The `--actor` option was not used, so the records cannot say who did what.
 3. **Dispatch "acknowledged" was recorded twice for TASK-0001, after the fact** ("recorded after completion"), which is accurate but shows the state machine was not used as the work happened.
 4. **The verdict was manual.** With a verification ceiling of `unable_to_verify`, acceptance rested on the reviewer's reconciliation note, not on tool output.
-5. **TASK-0003 (M3.1):** its prompt exists, and the commit exists; its store record was not among the exported files, so its completeness is unknown.
+5. **TASK-0003 (M3.1):** the live store holds `prompt-0001.md` (sha256 `363cbcb4...9124`, 4,125 bytes), identical to the saved prompt file. The executor's final report file exists on the owner's machine, but it has not been imported into the store. Report, verification and verdict status in the store is not yet confirmed.
 6. **An orphaned experiment** remained uncommitted in a working copy (a half-finished change to `tests/test_store.py` that no longer compiled). It was discarded after review; it had been superseded by M3.1's entrypoint test.
 
 ## Windows evidence
@@ -40,3 +40,7 @@ The executor's M2 report states 21 tests passing in 62.7 s on Python 3.15.0 and 
 ## Verdict on the idea so far
 
 Not yet proven. One real executor claim was checked mechanically and the check failed usefully, which improved the tool. No cross-model handoff has been tested: the same orchestrator family wrote the prompts, and no one resumed from the records alone. The next dogfooding steps are: record every task completely (prompt, actor, dispatch, report, verification, reviewer verdict), then run a resume test from the state records only, following `VALIDATION_PLAN.md`.
+
+## Corrections
+
+- 2026-11-26: gap 1 originally said TASK-0002 had no prompt and that its exact prompt was never in the store. That was true of the exported copy only. The live store already had both the TASK-0002 and TASK-0003 prompts (verified by sha256 against the saved files in AL-LEDGER-001). Gaps 1 and 5 were rewritten; the unrecorded actor, the manual verdict and the missing close-out of reports and verdicts remain open until the live store is inspected.
