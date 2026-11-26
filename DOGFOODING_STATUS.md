@@ -1,7 +1,7 @@
 # AgentLedger Dogfooding Status
 
 **Date:** 2026-11-26
-**Status:** Collector 0.2.0, task store, and mechanical verifier implemented and locally tested on Linux. Not yet validated by the technical lead on Windows or macOS, and not yet used for a real cross-model handoff.
+**Status:** Collector 0.2.0, task store, and mechanical verifier implemented and locally tested on Linux (Windows validated by an executor run, AL-VAL-001). macOS not validated, and not yet used for a real cross-model handoff.
 
 ## Current implementation
 
@@ -31,7 +31,7 @@ AGENTLEDGER_SLOW_TESTS=1 python3 -m unittest tests.test_snapshot -v
 python3 -m agentledger --help
 ```
 
-Results: 38 tests ran, all passed, 1 skipped by default (the 30,000-untracked-file bounded-output test). With `AGENTLEDGER_SLOW_TESTS=1` the 19 snapshot tests all passed, including that one. Per file: `test_snapshot` 19, `test_store` 6, `test_verify` 12, `test_entrypoints` 1.
+Results (commit `bed733d`, before operation detection): 38 tests ran, all passed, 1 skipped by default (the 30,000-untracked-file bounded-output test). With `AGENTLEDGER_SLOW_TESTS=1` the 19 snapshot tests all passed, including that one. Per file: `test_snapshot` 19, `test_store` 6, `test_verify` 12, `test_entrypoints` 1.
 
 Earlier records reported 15 tests (collector hardening run) and, in the gap assessment, 16 passed and 1 skipped on Windows with Python 3.15 and Git 2.56. Those runs predate the store and verifier and have not been re-observed by the current technical lead.
 
@@ -55,7 +55,7 @@ Executed by the Cline coding agent on the owner's machine (Python 3.15.0, Git 2.
 - Windows: validated by an executor run (see AL-VAL-001 above; reported, not observed by the technical lead). macOS: not tested. Older Git: not tested.
 - Very large real repositories, thousands of branches, many worktrees, and concurrent executor races: not tested.
 - Collection is sequential and not atomic. The store assumes a single writer per task.
-- No operation-in-progress detection (merge, rebase, cherry-pick, revert).
+- Operation-in-progress detection (AL-OP-001, TASK-0004, merged in `1e95fba`) reads Git state files only; `verify` does not use the field yet. After that change the suite has 49 tests on Linux (1 skipped), including 11 in `tests/test_operations.py`; the executor reported 49 passing on Windows too.
 - Other clones and worktrees outside the current Git common directory are invisible. Ignored files, submodule internals, stash contents and full-tree fingerprints are not captured.
 - Relative filenames, branch names, prompts, reports and content hashes can disclose sensitive information; inspect before sharing. Snapshots are not backups and do not attribute changes to an actor.
 - Report parsing in `verify` is heuristic; unrecognized formats yield `unable_to_verify`.

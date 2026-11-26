@@ -78,7 +78,7 @@ These are requirements designed in the specification but not fully implemented i
 | Domain 4 | Unmerged conflicts | Parser supports record type `u` | None |
 | Domain 4 | Ignored files parsed but excluded from counts | Implemented (parsed, excluded) | None |
 | Domain 4 | Ignored-file inventory | Not collected (documented limitation) | No code — intentional |
-| Domain 5 (Operation-in-progress) | Merge/rebase/cherry-pick/revert detection | Specified, not implemented | Contract §8 Domain 5 specifies operation-in-progress detection; `snapshot.py` has parser support for unmerged conflicts (`u` records) but no detection of `.git/MERGE_HEAD`, `rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD`, or `REVERT_HEAD`. |
+| Domain 5 (Operation-in-progress) | Merge/rebase/cherry-pick/revert detection | Implemented after this baseline (AL-OP-001, `1e95fba`) | `snapshot.py` now reports `operation_in_progress` per worktree from `MERGE_HEAD`, `rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_START` and `sequencer`; `conflicts_only` covers unmerged paths with no operation. |
 | Domain 5 | Unmerged conflicts | Parser supports record type `u` | None |
 | Domain 6 (Stash) | Stash count | Implemented | None |
 | Domain 6 | Stash contents | Not captured (count only) | No code — documented limitation |

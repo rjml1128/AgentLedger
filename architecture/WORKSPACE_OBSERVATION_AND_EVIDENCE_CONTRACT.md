@@ -266,7 +266,7 @@ Every normal observation carries source, method, collector version, and relevant
 
 ## 8. Workspace Observation Domains
 
-The contract defines seven observation domains. Domains 1–4 and Domain 6 are substantially implemented by the current 0.2.0 collector. Domain 5 (Git operation-in-progress detection) has partial implementation: unmerged-conflict parsing exists (`u` records in porcelain v2), but merge/rebase/cherry-pick/revert operation-in-progress detection is not implemented. Domain 7 (collection completeness, freshness, errors, and limitations) has partial implementation: collection timestamp, time source, Git version, per-worktree errors, truncation indicators, and explicit limitations are implemented, but formal freshness states, collection intervals, and per-domain error reporting are not implemented.
+The contract defines seven observation domains. Domains 1–6 are substantially implemented by the current 0.2.0 collector. Domain 5 (Git operation-in-progress detection) is implemented as the per-worktree `operation_in_progress` field (AL-OP-001), read from Git state files. Domain 7 (collection completeness, freshness, errors, and limitations) has partial implementation: collection timestamp, time source, Git version, per-worktree errors, truncation indicators, and explicit limitations are implemented, but formal freshness states, collection intervals, and per-domain error reporting are not implemented.
 
 ### Domain 1 — Repository Identity and Git Environment
 
@@ -326,10 +326,10 @@ The contract defines seven observation domains. Domains 1–4 and Domain 6 are s
 
 | Observation | Semantic meaning | Collector support |
 |-------------|-----------------|-------------------|
-| In-progress merge | `MERGE_HEAD` exists | **Not detected** (gap) |
-| In-progress rebase | `rebase-merge` or `rebase-apply` exists | **Not detected** (gap) |
-| In-progress cherry-pick | `CHERRY_PICK_HEAD` exists | **Not detected** (gap) |
-| In-progress revert | `REVERT_HEAD` exists | **Not detected** (gap) |
+| In-progress merge | `MERGE_HEAD` exists | Implemented (`merge`) |
+| In-progress rebase | `rebase-merge` or `rebase-apply` exists | Implemented (`rebase`; `am` when `rebase-apply/applying` exists) |
+| In-progress cherry-pick | `CHERRY_PICK_HEAD` exists | Implemented (`cherry_pick`; `sequencer` for multi-commit) |
+| In-progress revert | `REVERT_HEAD` exists | Implemented (`revert`) |
 | Unmerged conflicts | `u` records in porcelain v2 | Implemented (parser supports it) |
 
 ### Domain 6 — Stash and Other Local Git State
@@ -683,7 +683,7 @@ The following criteria apply to the full AgentLedger workflow, not the collector
 | No executor/task-state observation | Task status, prompts, test results require external reporting | Investigation report §3.6 |
 | No recovery artifact mechanism | Collector is stdout-only, read-only | Investigation report §Critical gap |
 | Canonical storage unresolved | No decision on storage location | Investigation report §Critical gap |
-| No merge/rebase/cherry-pick/revert detection | Operation-in-progress not detected | Investigation report §Critical gap |
+| No merge/rebase/cherry-pick/revert detection | Closed by AL-OP-001 (state-file detection; bisect also reported) | Investigation report §Critical gap |
 | macOS untested | Platform validation incomplete | IMPLEMENTATION_REPORT_002.md §6 |
 | Older Git untested | `git worktree list --porcelain -z` compatibility unknown | IMPLEMENTATION_REPORT_002.md §6 |
 | No content hash/fingerprint | Cannot detect content-only changes in dirty paths | README §Evidence boundaries |
