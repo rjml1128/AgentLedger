@@ -261,6 +261,22 @@ class SnapshotIntegrationTests(unittest.TestCase):
             self.assertIn("dup", names)
             self.assertNotIn("heads/dup", names)
 
+    def test_default_output_is_bounded_for_two_thousand_untracked_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = init_repo(Path(tmp))
+            for index in range(2_000):
+                (root / f"untracked-{index:05}.txt").touch()
+            snapshot = collect_snapshot(root)
+            payload, truncated = _bounded_payload(snapshot, 64 * 1024)
+            self.assertTrue(truncated or snapshot["current_worktree"]["changes_truncated"])
+            self.assertEqual(snapshot["current_worktree"]["change_counts"]["untracked"], 2_000)
+            self.assertLessEqual(len(payload.encode("utf-8")), 64 * 1024)
+            self.assertTrue(json.loads(payload)["current_worktree"]["changes_truncated"])
+
+    @unittest.skipUnless(
+        os.environ.get("AGENTLEDGER_SLOW_TESTS") == "1",
+        "set AGENTLEDGER_SLOW_TESTS=1 to run the 30,000-file bounded-output test",
+    )
     def test_default_output_is_bounded_for_thirty_thousand_untracked_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(Path(tmp))

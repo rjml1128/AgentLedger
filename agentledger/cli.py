@@ -13,15 +13,18 @@ from agentledger.store import (
     StoreError,
     VALID_DISPATCH_STATES,
     VALID_SNAPSHOT_LABELS,
+    VALID_VERDICTS,
     create_task,
     import_report,
     list_tasks,
     record_dispatch,
     record_prompt,
     record_snapshot,
+    record_verdict,
     resolve_store_dir,
     show_task,
 )
+from agentledger.verify import verify_task
 
 
 def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
@@ -76,6 +79,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_list = task_sub.add_parser("list", help="List tasks in the store.")
     _add_common_options(p_list, suppress_defaults=True)
 
+    p_verdict = task_sub.add_parser("verdict", help="Record a reviewer verdict for a task.")
+    _add_common_options(p_verdict, suppress_defaults=True)
+    p_verdict.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_verdict.add_argument("--verdict", required=True, choices=VALID_VERDICTS, help="Verdict")
+    p_verdict.add_argument("--reviewer", required=True, help="Reviewer name")
+    p_verdict.add_argument("--note", default=None, help="Optional note")
+    p_verdict.add_argument("--verification", type=int, default=None, help="Verification number")
+
     # snapshot ...
     p_snap = subparsers.add_parser("snapshot", help="Capture a workspace snapshot for a task.")
     _add_common_options(p_snap, suppress_defaults=True)
@@ -83,6 +94,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--label", required=True, choices=VALID_SNAPSHOT_LABELS, help="Snapshot label")
     p_snap.add_argument("--note", default=None, help="Optional note")
     p_snap.add_argument("--force", action="store_true", help="Allow snapshot from a different repository")
+
+    # verify ...
+    p_verify = subparsers.add_parser("verify", help="Mechanically verify a report against snapshots.")
+    _add_common_options(p_verify, suppress_defaults=True)
+    p_verify.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_verify.add_argument("--report", type=int, default=None, help="Report number (default: latest)")
+    p_verify.add_argument("--baseline", type=int, default=None, help="Baseline snapshot number (default: latest)")
+    p_verify.add_argument("--end", type=int, default=None, help="End snapshot number (default: latest)")
 
     # report ...
     report_parser = subparsers.add_parser("report", help="Manage executor/human reports.")
@@ -137,6 +156,17 @@ def _format_task_show(info: dict[str, Any]) -> str:
     for r in info["reports"]:
         ex = f" executor={r['executor']}" if r.get("executor") else ""
         lines.append(f"  - {r['filename']} sha256={r['sha256']} ({r['size']} bytes){ex} [{r['provenance']}]")
+    if info.get("latest_verification"):
+        v = info["latest_verification"]
+        lines.append(
+            f"Verification [{v['provenance']}]: {v['verification_id']} "
+            f"ceiling={v['mechanical_ceiling']} counts={v['counts']}"
+        )
+    if info.get("latest_verdict"):
+        vd = info["latest_verdict"]
+        lines.append(
+            f"Verdict [{vd['provenance']}]: {vd['verdict']} by {vd['reviewer']}"
+        )
     lines.append("Not yet recorded / unknown [unknown]:")
     for item in info["unknowns"]:
         lines.append(f"  - {item}")
@@ -221,6 +251,25 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 return 0
 
+            if args.task_command == "verdict":
+                res = record_verdict(
+                    store_dir,
+                    task_id=args.task_id,
+                    verdict=args.verdict,
+                    reviewer=args.reviewer,
+                    note=args.note,
+                    verification_number=args.verification,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                else:
+                    print(
+                        f"Recorded verdict for {res['task_id']}: "
+                        f"{res['verdict']} by {res['reviewer']} (seq={res['seq']})"
+                    )
+                return 0
+
         if args.command == "snapshot":
             res = record_snapshot(
                 store_dir,
@@ -235,6 +284,25 @@ def main(argv: list[str] | None = None) -> int:
                 _print_json(res)
             else:
                 print(f"Recorded {res['label']} snapshot: {res['snapshot_file']} (sha256={res['sha256']})")
+            return 0
+
+        if args.command == "verify":
+            res = verify_task(
+                store_dir,
+                repo=args.repo,
+                task_id=args.task_id,
+                report_number=args.report,
+                baseline_number=args.baseline,
+                end_number=args.end,
+                actor=args.actor,
+            )
+            if args.json:
+                _print_json(res)
+            else:
+                print(
+                    f"Verified {res['task_id']}: {res['verification_id']} "
+                    f"ceiling={res['mechanical_ceiling']} counts={res['counts']}"
+                )
             return 0
 
         if args.command == "report" and args.report_command == "import":

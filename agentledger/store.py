@@ -24,6 +24,7 @@ from agentledger.snapshot import GitError, collect_snapshot, git
 STORE_VERSION = 1
 VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
+VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
 _TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
 
@@ -559,6 +560,31 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         for e in events
         if e.get("type") == "report_imported"
     ]
+    verifications = [e for e in events if e.get("type") == "verification_recorded"]
+    latest_verification = (
+        {
+            "verification_id": verifications[-1]["data"]["verification_id"],
+            "mechanical_ceiling": verifications[-1]["data"]["mechanical_ceiling"],
+            "counts": verifications[-1]["data"]["counts"],
+            "at": verifications[-1]["at"],
+            "provenance": verifications[-1]["provenance"],
+        }
+        if verifications
+        else None
+    )
+    verdicts = [e for e in events if e.get("type") == "verdict_recorded"]
+    latest_verdict = (
+        {
+            "verdict": verdicts[-1]["data"]["verdict"],
+            "reviewer": verdicts[-1]["data"]["reviewer"],
+            "verification_number": verdicts[-1]["data"].get("verification_number"),
+            "note": verdicts[-1]["data"].get("note"),
+            "at": verdicts[-1]["at"],
+            "provenance": verdicts[-1]["provenance"],
+        }
+        if verdicts
+        else None
+    )
 
     unknowns: list[str] = []
     labels = {s["label"] for s in snapshots}
@@ -572,7 +598,10 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         unknowns.append("dispatch state: not_recorded (unknown)")
     if not reports:
         unknowns.append("executor report: not_recorded (unknown)")
-    unknowns.append("verification: unknown (not recorded in Milestone 1)")
+    if latest_verification is None:
+        unknowns.append("verification: not_recorded (unknown)")
+    if latest_verdict is None:
+        unknowns.append("verdict: unknown (not recorded)")
 
     return {
         "task_id": task_record["task_id"],
@@ -589,8 +618,61 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "prompts": prompts,
         "snapshots": snapshots,
         "reports": reports,
+        "latest_verification": latest_verification,
+        "latest_verdict": latest_verdict,
         "unknowns": unknowns,
         "event_count": len(events),
+    }
+
+
+def record_verdict(
+    store_dir: Path,
+    *,
+    task_id: str,
+    verdict: str,
+    reviewer: str,
+    note: str | None = None,
+    verification_number: int | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Record a human/orchestrator verdict, refusing executor self-approval."""
+    if verdict not in VALID_VERDICTS:
+        raise StoreError(f"invalid verdict {verdict!r}; expected one of {VALID_VERDICTS}")
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    events = _read_events(tdir)
+
+    executors = {
+        e["data"]["executor"].strip().casefold()
+        for e in events
+        if e.get("type") in {"dispatch_recorded", "report_imported"}
+        and isinstance(e.get("data", {}).get("executor"), str)
+        and e["data"]["executor"].strip()
+    }
+    if reviewer.strip().casefold() in executors:
+        raise StoreError("executor cannot approve own work")
+
+    data: dict[str, Any] = {
+        "verdict": verdict,
+        "reviewer": reviewer,
+    }
+    if note is not None:
+        data["note"] = note
+    if verification_number is not None:
+        data["verification_number"] = verification_number
+
+    ev = _append_event(
+        tdir,
+        event_type="verdict_recorded",
+        actor=actor,
+        provenance="reported",
+        data=data,
+    )
+    return {
+        "task_id": task_id,
+        "verdict": verdict,
+        "reviewer": reviewer,
+        "seq": ev["seq"],
     }
 
 

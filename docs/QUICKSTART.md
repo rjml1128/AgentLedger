@@ -30,6 +30,12 @@ python -m agentledger report import TASK-0001 --file report.md --executor worker
 # 6. Inspect task summary (with observed / reported / unknown provenance) or list tasks
 python -m agentledger task show TASK-0001
 python -m agentledger task list
+
+# 7. Mechanically verify report claims against baseline and end snapshots
+python -m agentledger verify TASK-0001
+
+# 8. Record a reviewer verdict (cannot be an executor named in dispatch/report)
+python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead
 ```
 
 ## T0 (Chat-Only) Compatibility

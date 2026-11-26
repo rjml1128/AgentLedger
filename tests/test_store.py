@@ -157,7 +157,8 @@ class TaskStoreTests(unittest.TestCase):
                 "Snapshots [observed]: 2",
                 "Reports [reported]: 1",
                 "Not yet recorded / unknown [unknown]:",
-                "verification: unknown",
+                "verification: not_recorded (unknown)",
+                "verdict: unknown",
             ):
                 self.assertIn(expected, out)
 
@@ -204,10 +205,14 @@ class TaskStoreTests(unittest.TestCase):
     def test_cross_repo_snapshot_refused_unless_forced(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo_a = init_repo(Path(tmp) / "repo-a")
-            repo_b = init_repo(Path(tmp) / "repo-b")
-            (repo_b / "other.txt").write_text("different history\n", encoding="utf-8")
+            repo_b = Path(tmp) / "repo-b"
+            repo_b.mkdir(parents=True, exist_ok=True)
+            git(["init", "-b", "main"], repo_b)
+            git(["config", "user.name", "AgentLedger Test"], repo_b)
+            git(["config", "user.email", "agentledger-test@example.invalid"], repo_b)
+            (repo_b / "other.txt").write_text("different root history\n", encoding="utf-8")
             git(["add", "other.txt"], repo_b)
-            git(["commit", "-m", "second"], repo_b)
+            git(["commit", "-m", "other initial"], repo_b)
 
             store = Path(tmp) / "store"
             r_new = run_cli(["task", "new", "--repo", str(repo_a), "--store", str(store), "--title", "A", "--objective", "OA"])
@@ -258,6 +263,71 @@ class TaskStoreTests(unittest.TestCase):
             err_unw = r_unwritable.stderr.decode("utf-8")
             self.assertIn("--store", err_unw)
             self.assertNotIn("Traceback", err_unw)
+
+    def test_help_and_global_options_in_both_positions(self):
+        r_help = run_cli(["--help"])
+        self.assertEqual(r_help.returncode, 0)
+        self.assertIn("usage: agentledger", r_help.stdout.decode("utf-8"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            store = Path(tmp) / "custom-store"
+
+            # Global options BEFORE subcommand
+            r_before = run_cli(
+                [
+                    "--repo", str(repo),
+                    "--store", str(store),
+                    "--json",
+                    "--actor", "lead-before",
+                    "task", "new",
+                    "--title", "Pos1",
+                    "--objective", "Test before",
+                ],
+                cwd=Path(tmp),
+            )
+            self.assertEqual(r_before.returncode, 0, r_before.stderr.decode(errors="replace"))
+            data_before = json.loads(r_before.stdout.decode("utf-8"))
+            self.assertEqual(data_before["task_id"], "TASK-0001")
+            t1_events = [
+                json.loads(line)
+                for line in (store / "tasks" / "TASK-0001" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(t1_events[0]["actor"], "lead-before")
+
+            # Global options AFTER subcommand
+            r_after = run_cli(
+                [
+                    "task", "new",
+                    "--repo", str(repo),
+                    "--store", str(store),
+                    "--json",
+                    "--actor", "lead-after",
+                    "--title", "Pos2",
+                    "--objective", "Test after",
+                ],
+                cwd=Path(tmp),
+            )
+            self.assertEqual(r_after.returncode, 0, r_after.stderr.decode(errors="replace"))
+            data_after = json.loads(r_after.stdout.decode("utf-8"))
+            self.assertEqual(data_after["task_id"], "TASK-0002")
+            t2_events = [
+                json.loads(line)
+                for line in (store / "tasks" / "TASK-0002" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(t2_events[0]["actor"], "lead-after")
+
+            # task show with options before vs after
+            r_show_before = run_cli(["--repo", str(repo), "--store", str(store), "--json", "task", "show", "TASK-0001"], cwd=Path(tmp))
+            r_show_after = run_cli(["task", "show", "TASK-0001", "--repo", str(repo), "--store", str(store), "--json"], cwd=Path(tmp))
+            self.assertEqual(r_show_before.returncode, 0)
+            self.assertEqual(r_show_after.returncode, 0)
+            self.assertEqual(
+                json.loads(r_show_before.stdout.decode("utf-8"))["task_id"],
+                json.loads(r_show_after.stdout.decode("utf-8"))["task_id"],
+            )
 
 
 if __name__ == "__main__":

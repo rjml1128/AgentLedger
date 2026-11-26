@@ -1,0 +1,506 @@
+"""Mechanical verification of executor reports against workspace snapshots.
+
+Compares claimed file changes from an imported report against baseline and end
+workspace snapshots (and read-only ``git diff`` when HEAD moved). Issues no
+verdict; computes ``mechanical_ceiling`` only.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from agentledger.snapshot import git
+from agentledger.store import (
+    StoreError,
+    _append_event,
+    _next_numbered_path,
+    _read_events,
+    _read_json,
+    _task_dir,
+    _utc_now,
+    _write_atomic_bytes,
+    _write_atomic_json,
+    ensure_store,
+)
+
+_HEADING_RE = re.compile(r"^(?:#{1,6}\s+|(\d+)\.\s+)(.+?)\s*$")
+_ACTION_LINE_RE = re.compile(
+    r"^(?:[-*]\s+)?(created|modified|deleted|renamed)\s*:\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_BARE_BULLET_RE = re.compile(r"^[-*]\s+(.+?)\s*$")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_TRAILING_NOTE_RE = re.compile(r"\s*\([^)]*\)\s*$")
+
+
+def normalize_rel_path(path: str) -> str:
+    """Normalize ``\\`` to ``/`` and strip leading ``./``."""
+    norm = path.strip().strip("`").replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _is_external_path(raw: str) -> bool:
+    s = raw.strip().strip("`")
+    if not s:
+        return False
+    if s.startswith("/") or s.startswith("\\\\") or _DRIVE_RE.match(s):
+        return True
+    if "%" in s or "$env:" in s.lower():
+        return True
+    return False
+
+
+def _strip_trailing_note(text: str) -> str:
+    return _TRAILING_NOTE_RE.sub("", text).strip()
+
+
+def _path_key(path: str) -> str:
+    norm = normalize_rel_path(path)
+    return norm.lower() if os.name == "nt" else norm
+
+
+def scope_matches(entry: str, path: str) -> bool:
+    """Return True if *entry* covers *path* (exact, directory prefix, or fnmatch)."""
+    norm_entry = normalize_rel_path(entry).rstrip("/")
+    norm_path = normalize_rel_path(path)
+    if not norm_entry:
+        return False
+    if os.name == "nt":
+        e_cmp = norm_entry.lower()
+        p_cmp = norm_path.lower()
+    else:
+        e_cmp = norm_entry
+        p_cmp = norm_path
+    if p_cmp == e_cmp or p_cmp.startswith(e_cmp + "/"):
+        return True
+    return fnmatch.fnmatchcase(p_cmp, e_cmp)
+
+
+def parse_report(text: str) -> dict[str, Any]:
+    """Parse the Files section and collect unverified non-file claims."""
+    lines = text.splitlines()
+    sections: list[tuple[str, list[str]]] = []
+    current_heading: str | None = None
+    current_body: list[str] = []
+
+    for line in lines:
+        m = _HEADING_RE.match(line.strip())
+        if m:
+            if current_heading is not None:
+                sections.append((current_heading, current_body))
+            current_heading = m.group(2).strip()
+            current_body = []
+        elif current_heading is not None:
+            current_body.append(line)
+    if current_heading is not None:
+        sections.append((current_heading, current_body))
+
+    files_body: list[str] | None = None
+    unverified_claims: list[dict[str, str]] = []
+
+    for heading, body in sections:
+        h_low = heading.lower()
+        if "files" in h_low and any(w in h_low for w in ("changed", "created", "modified")):
+            if files_body is None:
+                files_body = body
+            continue
+        for raw_line in body:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            unverified_claims.append({
+                "section": heading,
+                "claim": stripped,
+                "status": "unverified: no captured evidence",
+                "provenance": "reported",
+            })
+
+    if files_body is None:
+        return {
+            "claims_parsed": False,
+            "claimed_files": [],
+            "external_paths": [],
+            "unverified_claims": unverified_claims,
+        }
+
+    claimed_files: list[dict[str, str]] = []
+    external_paths: list[str] = []
+
+    for raw_line in files_body:
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+
+        # Handle explicit external-path lines (e.g. "External temp files (...): %TEMP%\a, %TEMP%\b")
+        if stripped.lower().startswith("external") and ":" in stripped:
+            _, _, rhs = stripped.partition(":")
+            for part in rhs.split(","):
+                item = part.strip().strip("`")
+                if item:
+                    external_paths.append(item)
+            continue
+
+        m_act = _ACTION_LINE_RE.match(stripped)
+        if m_act:
+            action = m_act.group(1).lower()
+            rhs = _strip_trailing_note(m_act.group(2))
+            if action == "renamed" and ("=>" in rhs or "->" in rhs):
+                sep = "=>" if "=>" in rhs else "->"
+                old_p, new_p = [x.strip() for x in rhs.split(sep, 1)]
+                if _is_external_path(old_p) or _is_external_path(new_p):
+                    external_paths.append(rhs)
+                else:
+                    claimed_files.append({
+                        "action": "renamed",
+                        "path": normalize_rel_path(new_p),
+                        "orig_path": normalize_rel_path(old_p),
+                    })
+            else:
+                if _is_external_path(rhs):
+                    external_paths.append(rhs.strip("`"))
+                elif rhs:
+                    claimed_files.append({
+                        "action": action,
+                        "path": normalize_rel_path(rhs),
+                    })
+            continue
+
+        m_bul = _BARE_BULLET_RE.match(stripped)
+        if m_bul:
+            rhs = _strip_trailing_note(m_bul.group(1))
+            if _is_external_path(rhs):
+                external_paths.append(rhs.strip("`"))
+            elif rhs and " " not in rhs.strip("`"):
+                claimed_files.append({
+                    "action": "modified",
+                    "path": normalize_rel_path(rhs),
+                })
+
+    return {
+        "claims_parsed": True,
+        "claimed_files": claimed_files,
+        "external_paths": external_paths,
+        "unverified_claims": unverified_claims,
+    }
+
+
+def _extract_dirty_paths(snapshot: dict[str, Any]) -> dict[str, str]:
+    """Return mapping of normalized path key -> normalized path from ``current_worktree.changes``."""
+    changes = snapshot.get("current_worktree", {}).get("changes", [])
+    result: dict[str, str] = {}
+    for item in changes:
+        p = item.get("path")
+        if p:
+            norm = normalize_rel_path(p)
+            result[_path_key(norm)] = norm
+    return result
+
+
+def _select_numbered_file(directory: Path, prefix: str, suffix: str, number: int | None) -> Path | None:
+    if not directory.is_dir():
+        return None
+    pat = re.compile(rf"^{re.escape(prefix)}-(\d{{4,}}){re.escape(suffix)}$")
+    matches: list[tuple[int, Path]] = []
+    for entry in directory.iterdir():
+        m = pat.match(entry.name)
+        if m:
+            matches.append((int(m.group(1)), entry))
+    if not matches:
+        return None
+    matches.sort(key=lambda pair: pair[0])
+    if number is None:
+        return matches[-1][1]
+    for num, path in matches:
+        if num == number:
+            return path
+    raise StoreError(f"{prefix}-{number:04d}{suffix} not found in {directory}")
+
+
+def _committed_diff_paths(
+    repo: str | Path,
+    baseline_head: str | None,
+    end_head: str | None,
+) -> tuple[list[str] | str, int | None, list[str]]:
+    warnings: list[str] = []
+    if not baseline_head or not end_head or baseline_head == end_head:
+        return [], 0 if (baseline_head and end_head and baseline_head == end_head) else None, warnings
+
+    diff_res = git(["-C", os.fspath(repo), "diff", "--name-only", "-z", baseline_head, end_head], check=False)
+    if diff_res.returncode != 0:
+        warnings.append("git diff between baseline and end HEAD failed; committed_paths unknown")
+        return "unknown", None, warnings
+
+    committed = [
+        normalize_rel_path(tok.decode("utf-8", errors="surrogateescape"))
+        for tok in diff_res.stdout.split(b"\0")
+        if tok
+    ]
+    cnt_res = git(["-C", os.fspath(repo), "rev-list", "--count", f"{baseline_head}..{end_head}"], check=False)
+    commit_count = int(cnt_res.stdout.strip() or b"0") if cnt_res.returncode == 0 else None
+    return committed, commit_count, warnings
+
+
+def _format_verification_md(v: dict[str, Any]) -> str:
+    lines = [
+        f"# Verification {v['verification_id']} for {v['task_id']}",
+        "",
+        f"- Generated at: {v['generated_at']}",
+        f"- Mechanical ceiling [derived]: `{v['mechanical_ceiling']}`",
+        "  - Note: `no_mechanical_objections` does NOT mean acceptance criteria were evaluated.",
+        "- Reasons:",
+    ]
+    for r in v["reasons"]:
+        lines.append(f"  - {r}")
+    lines.extend([
+        "",
+        "## Base Checks [observed / derived]",
+        f"- Baseline HEAD: `{v['base_checks']['baseline_head']}` (task base_commit: `{v['base_checks']['task_base_commit']}`)",
+        f"- End HEAD: `{v['base_checks']['end_head']}` (moved: {v['base_checks']['head_moved']}, commits: {v['base_checks']['commit_count']})",
+        f"- Branch changed: {v['base_checks']['branch_changed']} ({v['base_checks']['baseline_branch']} -> {v['base_checks']['end_branch']})",
+        f"- Staged changes at end: {v['base_checks']['staged_changes_at_end']}",
+        "",
+        "## File Claim Evaluations [derived]",
+    ])
+    for item in v["claim_evaluations"]:
+        lines.append(f"- `{item['path']}` ({item['action']}): **{item['status']}** ({item['classification']})")
+    if not v["claim_evaluations"]:
+        lines.append("- (none)")
+    lines.extend([
+        "",
+        "## Unreported Changes [derived]",
+        *[f"- `{p}`" for p in v["unreported_changes"]],
+        *(["- (none)"] if not v["unreported_changes"] else []),
+        "",
+        "## Scope Violations [derived]",
+        *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_violations"]],
+        *(["- (none)"] if not v["scope_violations"] else []),
+        "",
+        "## Unverified Non-File Claims [reported]",
+        *[f"- [{c['section']}] {c['claim']} -> {c['status']}" for c in v["unverified_claims"]],
+        *(["- (none)"] if not v["unverified_claims"] else []),
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def verify_task(
+    store_dir: Path,
+    *,
+    repo: str | Path,
+    task_id: str,
+    report_number: int | None = None,
+    baseline_number: int | None = None,
+    end_number: int | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Run mechanical verification for *task_id* and store JSON/MD artifacts + event."""
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    task_record = _read_json(tdir / "task.json")
+
+    baseline_path = _select_numbered_file(tdir / "snapshots", "baseline", ".json", baseline_number)
+    end_path = _select_numbered_file(tdir / "snapshots", "end", ".json", end_number)
+    report_path = _select_numbered_file(tdir / "reports", "report", ".md", report_number)
+    if report_path is None:
+        raise StoreError(f"no report found for {task_id}; import a report first")
+
+    report_text = report_path.read_text(encoding="utf-8", errors="surrogateescape")
+    parsed = parse_report(report_text)
+
+    baseline_snap = _read_json(baseline_path) if baseline_path else None
+    end_snap = _read_json(end_path) if end_path else None
+
+    warnings: list[str] = []
+    if end_snap is None:
+        warnings.append("end snapshot is missing")
+    if baseline_snap is None:
+        warnings.append("baseline snapshot is missing")
+
+    baseline_head = baseline_snap["repository"]["head"] if baseline_snap else None
+    baseline_branch = baseline_snap["repository"]["branch"] if baseline_snap else None
+    end_head = end_snap["repository"]["head"] if end_snap else None
+    end_branch = end_snap["repository"]["branch"] if end_snap else None
+
+    baseline_dirty = _extract_dirty_paths(baseline_snap) if baseline_snap else {}
+    end_dirty = _extract_dirty_paths(end_snap) if end_snap else {}
+
+    if end_snap and end_snap.get("current_worktree", {}).get("changes_truncated"):
+        warnings.append("end snapshot path list was truncated")
+
+    committed_paths: list[str] | str = []
+    commit_count: int | None = None
+    if baseline_snap and end_snap:
+        committed_paths, commit_count, diff_warnings = _committed_diff_paths(repo, baseline_head, end_head)
+        warnings.extend(diff_warnings)
+
+    committed_map: dict[str, str] = {}
+    if isinstance(committed_paths, list):
+        for p in committed_paths:
+            committed_map[_path_key(p)] = p
+
+    end_observed: dict[str, str] = dict(end_dirty)
+    end_observed.update(committed_map)
+
+    new_or_changed: dict[str, str] = {}
+    ambiguous_preexisting: dict[str, str] = {}
+    for k, p in end_observed.items():
+        if k in baseline_dirty and k in end_dirty:
+            ambiguous_preexisting[k] = p
+        else:
+            new_or_changed[k] = p
+
+    def _classify(path: str) -> str:
+        k = _path_key(path)
+        if k in new_or_changed:
+            return "new_or_changed"
+        if k in ambiguous_preexisting:
+            return "ambiguous_preexisting"
+        return "unchanged"
+
+    repo_root_path = Path(os.path.realpath(os.fspath(repo)))
+    claim_evaluations: list[dict[str, Any]] = []
+    claimed_keys: set[str] = set()
+    for claim in parsed["claimed_files"]:
+        c_path = claim["path"]
+        c_action = claim["action"]
+        c_key = _path_key(c_path)
+        claimed_keys.add(c_key)
+        if "orig_path" in claim:
+            claimed_keys.add(_path_key(claim["orig_path"]))
+
+        cls = _classify(c_path)
+        if cls == "ambiguous_preexisting":
+            status = "unverifiable"
+        elif cls == "new_or_changed":
+            if c_action == "created" and repo_root_path.is_dir() and not (repo_root_path / c_path).exists() and c_key not in committed_map:
+                status = "contradicted"
+            else:
+                status = "corroborated"
+        else:
+            status = "contradicted"
+
+        claim_evaluations.append({
+            "action": c_action,
+            "path": c_path,
+            "classification": cls,
+            "status": status,
+            "provenance": "derived",
+        })
+
+    unreported_changes = sorted(
+        p for k, p in new_or_changed.items() if k not in claimed_keys
+    )
+
+    allowed = task_record.get("scope", {}).get("allowed") or []
+    excluded = task_record.get("scope", {}).get("excluded") or []
+    scope_violations: list[dict[str, str]] = []
+    for k, p in sorted({**new_or_changed, **ambiguous_preexisting}.items(), key=lambda kv: kv[1]):
+        if excluded and any(scope_matches(ex, p) for ex in excluded):
+            scope_violations.append({"path": p, "reason": "matches excluded scope", "provenance": "derived"})
+        elif allowed and not any(scope_matches(al, p) for al in allowed):
+            scope_violations.append({"path": p, "reason": "outside allowed scope", "provenance": "derived"})
+
+    staged_at_end = bool(
+        end_snap and (end_snap.get("current_worktree", {}).get("change_counts", {}).get("staged", 0) > 0)
+    )
+    base_checks = {
+        "task_base_commit": task_record.get("base_commit"),
+        "baseline_head": baseline_head,
+        "baseline_matches_task_base": baseline_head == task_record.get("base_commit"),
+        "end_head": end_head,
+        "head_moved": bool(baseline_head and end_head and baseline_head != end_head),
+        "commit_count": commit_count,
+        "baseline_branch": baseline_branch,
+        "end_branch": end_branch,
+        "branch_changed": bool(baseline_snap and end_snap and baseline_branch != end_branch),
+        "staged_changes_at_end": staged_at_end,
+        "committed_paths": committed_paths,
+        "provenance": "observed",
+    }
+
+    contradictions = [c for c in claim_evaluations if c["status"] == "contradicted"]
+    reasons: list[str] = []
+    if end_snap is None or not parsed["claims_parsed"]:
+        ceiling = "unable_to_verify"
+        if end_snap is None:
+            reasons.append("end snapshot is missing")
+        if not parsed["claims_parsed"]:
+            reasons.append("report has no parsable Files section (claims_parsed=false)")
+    elif contradictions or scope_violations:
+        ceiling = "needs_changes"
+        if contradictions:
+            reasons.append(f"{len(contradictions)} contradicted file claim(s)")
+        if scope_violations:
+            reasons.append(f"{len(scope_violations)} scope violation(s)")
+    else:
+        ceiling = "no_mechanical_objections"
+        reasons.append(
+            "no contradicted file claims or scope violations; acceptance criteria were not evaluated"
+        )
+
+    counts = {
+        "corroborated": sum(1 for c in claim_evaluations if c["status"] == "corroborated"),
+        "contradicted": len(contradictions),
+        "unverifiable": sum(1 for c in claim_evaluations if c["status"] == "unverifiable"),
+        "unreported": len(unreported_changes),
+        "scope_violations": len(scope_violations),
+        "unverified_non_file_claims": len(parsed["unverified_claims"]),
+    }
+
+    v_dir = tdir / "verification"
+    num, v_json_path = _next_numbered_path(v_dir, "verification", ".json")
+    v_md_path = v_dir / f"verification-{num:04d}.md"
+    verification_id = f"verification-{num:04d}"
+
+    result: dict[str, Any] = {
+        "verification_id": verification_id,
+        "verification_number": num,
+        "task_id": task_id,
+        "generated_at": _utc_now(),
+        "report_file": report_path.name,
+        "baseline_snapshot": baseline_path.name if baseline_path else None,
+        "end_snapshot": end_path.name if end_path else None,
+        "claims_parsed": parsed["claims_parsed"],
+        "external_paths": parsed["external_paths"],
+        "base_checks": base_checks,
+        "observed_new_or_changed": sorted(new_or_changed.values()),
+        "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
+        "claim_evaluations": claim_evaluations,
+        "unreported_changes": unreported_changes,
+        "scope_violations": scope_violations,
+        "unverified_claims": parsed["unverified_claims"],
+        "warnings": warnings,
+        "counts": counts,
+        "mechanical_ceiling": ceiling,
+        "reasons": reasons,
+        "provenance": "derived",
+    }
+
+    _write_atomic_json(v_json_path, result)
+    _write_atomic_bytes(v_md_path, _format_verification_md(result).encode("utf-8"))
+
+    ev = _append_event(
+        tdir,
+        event_type="verification_recorded",
+        actor=actor,
+        provenance="derived",
+        data={
+            "verification_number": num,
+            "verification_id": verification_id,
+            "json_file": v_json_path.name,
+            "md_file": v_md_path.name,
+            "mechanical_ceiling": ceiling,
+            "counts": counts,
+            "claims_parsed": parsed["claims_parsed"],
+        },
+    )
+    result["seq"] = ev["seq"]
+    result["json_file"] = str(v_json_path)
+    result["md_file"] = str(v_md_path)
+    return result
