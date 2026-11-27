@@ -7,7 +7,8 @@
 
 - `agentledger.snapshot`: read-only Git workspace observation with SHA-256 content hashes by default (AL-TL006).
 - `agentledger.store`, `agentledger.cli`: local task and evidence store outside the working tree (AL-TL007).
-- `agentledger.verify`: mechanical report-versus-snapshot verification; computes a ceiling, issues no verdict.
+- `agentledger.verify`: mechanical report-versus-snapshot verification, plus a check of report lines that cite `[run-NNNN]` against the recorded run; computes a ceiling, issues no verdict.
+- `agentledger.runs`: `run` command that records a command's exit code, output and workspace digest under a task (AL-CMD-001).
 - `scripts/agentledger-snapshot.py`, `scripts/agentledger.py`: entry points.
 - `skills/agentledger/`: `resume`, `delegate`, `verify` procedures; task, executor-prompt and executor-report templates.
 
@@ -55,7 +56,7 @@ Executed by the Cline coding agent on the owner's machine (Python 3.15.0, Git 2.
 - Windows: validated by an executor run (see AL-VAL-001 above; reported, not observed by the technical lead). macOS: not tested. Older Git: not tested.
 - Very large real repositories, thousands of branches, many worktrees, and concurrent executor races: not tested.
 - Collection is sequential and not atomic. The store assumes a single writer per task.
-- Operation-in-progress detection (AL-OP-001, TASK-0004, merged in `1e95fba`) reads Git state files only. AL-VER-001 (TASK-0005, merged in `d6f9f59`) makes `verify` cap its ceiling at `no_objections_with_unknowns` when the baseline or end snapshot is not `none`; snapshots without the field only warn. The suite now has 54 tests on Linux (1 skipped): 11 in `tests/test_operations.py`, 5 in `tests/test_verify_operations.py`. The executor reported 49 passing on Windows before AL-VER-001; the 54-test run on Windows was reported by the executor and not observed by the technical lead.
+- Operation-in-progress detection (AL-OP-001, TASK-0004, merged in `1e95fba`) reads Git state files only. AL-VER-001 (TASK-0005, merged in `d6f9f59`) makes `verify` cap its ceiling at `no_objections_with_unknowns` when the baseline or end snapshot is not `none`; snapshots without the field only warn. AL-CMD-001 (TASK-0006, `b1da501`) added the `run` command and AL-CMD-002 (TASK-0007, `2253e68`) made `verify` check report lines that cite a run (corroborated, stale, or contradicted; see `architecture/COMMAND_EVIDENCE_PROPOSAL.md`). Technical-lead run at `2253e68` (Python 3.13, Git 2.43, Linux): 76 tests OK, 1 skipped, including 11 in `tests/test_operations.py`, 5 in `tests/test_verify_operations.py`, 10 in `tests/test_runs.py` and 12 in `tests/test_verify_commands.py`. The executor reported 76 tests OK on Windows (165 s; earlier suites 79 s for 49 tests and 118 s for 64 tests, against about 10 s on Linux; cause not investigated); those Windows runs were not observed by the technical lead. Run evidence shows what ran and how it ended, not that the tests were sufficient, and it is not tamper-proof. See `dogfooding/RECORD_002_TASKS_0004_TO_0007.md`.
 - Other clones and worktrees outside the current Git common directory are invisible. Ignored files, submodule internals, stash contents and full-tree fingerprints are not captured.
 - Relative filenames, branch names, prompts, reports and content hashes can disclose sensitive information; inspect before sharing. Snapshots are not backups and do not attribute changes to an actor.
 - Report parsing in `verify` is heuristic; unrecognized formats yield `unable_to_verify`.

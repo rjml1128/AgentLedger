@@ -19,14 +19,15 @@ See `decisions/DECISION_REGISTER.md`. These five decisions are unchanged. Do not
 
 ## Current implementation state (verified 2026-11-26)
 
-Verified independently by the technical lead: Python 3.13, Git 2.43, Linux, commit `d6f9f59`, `python3 -m unittest discover -s tests` runs 54 tests, all passing, 1 skipped by default (the 30,000-file output-bound test; it passes with `AGENTLEDGER_SLOW_TESTS=1`).
+Verified independently by the technical lead: Python 3.13, Git 2.43, Linux, commit `2253e68`, `python3 -m unittest discover -s tests` runs 76 tests, all passing, 1 skipped by default (the 30,000-file output-bound test; it passes with `AGENTLEDGER_SLOW_TESTS=1`).
 
 - `agentledger/snapshot.py` (collector 0.2.0): read-only Git workspace observation. Bounded output (64 KiB, 50 paths per worktree), repository-relative paths, linked-worktree status, local-only commit counts, no index mutation, repo-local fsmonitor disabled. **Content hashing is on by default** (SHA-256 of changed/untracked files, `--no-hash` to disable; see AL-TL006). The standalone script `scripts/agentledger-snapshot.py` only prints to stdout.
 - `agentledger/store.py` and `agentledger/cli.py` (`python -m agentledger`): local task and evidence store. Commands: `task new|prompt|dispatch|verdict|show|list`, `snapshot`, `report import`, `verify`, `export`. Records live outside the working tree under `<git-common-dir>/agentledger/` (override `--store` or `AGENTLEDGER_HOME`); see AL-TL007 and `docs/QUICKSTART.md`.
 - `agentledger/verify.py`: mechanical verification of an imported executor report against baseline and end snapshots. It issues no verdict; it computes a `mechanical_ceiling` (`unable_to_verify`, `needs_changes`, `no_objections_with_unknowns`, `no_mechanical_objections`). Content hashes let it tell whether an already-dirty file really changed. A reviewer verdict is recorded separately and cannot come from an executor named in dispatch or report.
 - `skills/agentledger/`: `resume`, `delegate`, `verify` procedures; templates for task, executor prompt boilerplate, executor report. No state-card template yet.
 - Snapshots include `operation_in_progress` per worktree (`none`, `in_progress`, `conflicts_only`, `unknown`; merge, cherry_pick, revert, bisect, rebase, am, sequencer) from Git state files (AL-OP-001). `verify` caps its ceiling at `no_objections_with_unknowns` when the baseline or end snapshot of the current worktree is not `none`, and only warns for snapshots without the field (AL-VER-001).
-- Tests: `test_snapshot.py` (19), `test_store.py` (6), `test_verify.py` (12), `test_entrypoints.py` (1), `test_operations.py` (11), `test_verify_operations.py` (5).
+- Tests: `test_snapshot.py` (19), `test_store.py` (6), `test_verify.py` (12), `test_entrypoints.py` (1), `test_operations.py` (11), `test_verify_operations.py` (5), `test_runs.py` (10), `test_verify_commands.py` (12).
+- `agentledger/runs.py` and the `run` command (AL-CMD-001): `python -m agentledger run TASK-ID [--actor NAME] -- COMMAND` runs a command and records argv, exit code, timing, output (stored up to 1 MiB, hashed in full) and a workspace digest before and after, as observed evidence; `task show` and `export` include the runs. `verify` (AL-CMD-002) checks report lines that end with `[run-NNNN]`: corroborated, stale or freshness-unknown (ceiling capped at `no_objections_with_unknowns`), or contradicted (`needs_changes`); lines without a run id stay unverified. Executor boilerplate and the report template ask for run ids (AL-P014, approved).
 
 Python is an interim technical-lead choice (AL-TL001), not a final language decision.
 
@@ -38,6 +39,8 @@ The previous handoff, README and dogfooding status described a collector-only st
 
 - Windows: the full suite (38 tests) and a store round trip passed in an executor run on 2026-11-26 (AL-VAL-001, before operation detection: Python 3.15.0, Git 2.56.0.windows.2); reported by the executor, not observed by the technical lead. The suite takes about 57 s on Windows against about 3.5 s on Linux (cause not investigated). macOS, older Git, very large real repositories, and concurrent executor races are not validated.
 - Collection is sequential, so concurrent modification can make sections reflect different moments. The store assumes a single writer per task.
+- Command evidence shows what ran and how it ended, not that the tests were sufficient, and it is not tamper-proof (plain files). Matching needs the report line to start with the exact recorded command. The timeout kills the started process, not necessarily its children. Exit code 2 is shared by the wrapper and AgentLedger's own errors (use `--json`).
+- The Windows suite is much slower than Linux and growing (executor-reported: 49 tests 79 s, 54 tests 90 s, 64 tests 118 s, 76 tests 165 s, against about 10 s on Linux); cause not investigated.
 - Operation-in-progress detection reads state files only and is not tested on macOS or older Git. `verify` checks only the current worktree's state, not the other worktrees'.
 - Snapshots, prompts, reports and exports can contain sensitive paths, branch names and content hashes. Nothing is scanned for secrets.
 - The skill is not self-contained (collector and CLI live outside `skills/agentledger/`); no state-card template; retry/interruption records are thin.
@@ -46,7 +49,7 @@ The previous handoff, README and dogfooding status described a collector-only st
 
 ## Working arrangement (owner-stated 2026-11-26/27; a process rule, not a product decision)
 
-The technical lead reviews each executor task independently (checks out the branch, re-runs the tests, reads the diff) and gives the owner a go before merging. The owner merges PRs and carries prompts between the technical lead and the executor (Cline). The technical lead decides the verdict, and Cline records it with `task verdict --reviewer technical-lead --actor cline` and a note saying so. The mechanical guard compares names, so that note is what shows who decided. Exception on record: PR #6 (AL-VER-001) was merged before the technical lead's review; the review of the merged code found no problems and TASK-0005's verdict says it was done after the merge.
+Prompts reach Cline as one paste-in message that makes it save the prompt file and check a SHA-256 before doing anything (stop on mismatch). The technical lead reviews each executor task independently (checks out the branch, re-runs the tests, reads the diff) and gives the owner a go before merging. The owner merges PRs and carries prompts between the technical lead and the executor (Cline). The technical lead decides the verdict, and Cline records it with `task verdict --reviewer technical-lead --actor cline` and a note saying so. The mechanical guard compares names, so that note is what shows who decided. Exception on record: PR #6 (AL-VER-001) was merged before the technical lead's review; the review of the merged code found no problems and TASK-0005's verdict says it was done after the merge.
 
 ## Open owner decisions
 
@@ -56,7 +59,7 @@ DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05
 
 1. (Done) Reconciliation merged.
 2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows. (The unchanged-pre-existing-untracked case is now observed working in the live store's TASK-0003 verification.)
-3. Operation-in-progress detection (AL-OP-001) and its use in `verify` (AL-VER-001) are done. Next: `architecture/COMMAND_EVIDENCE_PROPOSAL.md` (AL-P014) was approved by the owner on 2026-11-27 (CI deferred); implement AL-CMD-001, then AL-CMD-002.
-4. Address the remaining dogfooding gaps in `dogfooding/RECORD_001_M1_TO_M31.md` (chiefly: claims about commands and tests are unverified, and actor attribution is unconfirmed) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
+3. Done: operation-in-progress detection (AL-OP-001), its use in `verify` (AL-VER-001), the `run` command (AL-CMD-001) and run-cited claim checks (AL-CMD-002). Candidates next, in the technical lead's suggested order: investigate the Windows test slowness; AL-CMD-003 (required checks per task; see `architecture/COMMAND_EVIDENCE_PROPOSAL.md` section 7); AL-CI-001 (CI on Linux, Windows and macOS; needs the owner's explicit go and a check that GitHub Actions is available); a real cross-model resume test.
+4. Address the remaining dogfooding gaps in `dogfooding/RECORD_001_M1_TO_M31.md` and `dogfooding/RECORD_002_TASKS_0004_TO_0007.md` (chiefly: most non-file claims are still unverified and run evidence is not tamper-proof) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
 
 Do not expand into a Rust CLI or hosted service without evidence that the interim approach is inadequate.
