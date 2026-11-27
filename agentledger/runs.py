@@ -36,7 +36,12 @@ def workspace_digest(snapshot: dict[str, Any]) -> dict[str, Any]:
     head = (snapshot.get("repository") or {}).get("head")
     worktree = snapshot.get("current_worktree") or {}
     hashes = worktree.get("content_hashes") or {}
+    if "content_hashes" not in worktree and worktree.get("changes"):
+        hashes_missing = True
+    else:
+        hashes_missing = False
     partial = (
+        hashes_missing or
         not worktree.get("status_collected", False)
         or bool(worktree.get("changes_truncated"))
         or bool(worktree.get("content_hashes_truncated"))
