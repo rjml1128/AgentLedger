@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from agentledger.runs import DEFAULT_TIMEOUT_SECONDS, record_run, wrapper_exit_code
 from agentledger.snapshot import GitError
 from agentledger.store import (
     EXPORT_NOTICE,
@@ -107,6 +108,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--baseline", type=int, default=None, help="Baseline snapshot number (default: latest)")
     p_verify.add_argument("--end", type=int, default=None, help="End snapshot number (default: latest)")
 
+    # run ...
+    p_run = subparsers.add_parser("run", help="Run a command and record it as observed evidence for a task. Usage: run TASK-ID [options] -- COMMAND [ARGS...]")
+    _add_common_options(p_run, suppress_defaults=True)
+    p_run.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="Timeout in seconds (default: 900)")
+    p_run.add_argument("--shell", action="store_true", help="Run the joined command string through the system shell")
+
     # export ...
     p_export = subparsers.add_parser("export", help="Export a task directory and manifest to a zip archive.")
     _add_common_options(p_export, suppress_defaults=True)
@@ -162,6 +170,12 @@ def _format_task_show(info: dict[str, Any]) -> str:
             f"  - {s['label']} ({s['filename']}) at={s['at']} head={s['head'] or 'null'} "
             f"changes={counts} [{s['provenance']}]"
         )
+    lines.append(f"Command runs [observed]: {len(info['runs'])}")
+    for run in info["runs"]:
+        lines.append(
+            f"  - {run['run_id']} exit_code={run['exit_code']} timed_out={run['timed_out']} "
+            f"actor={run['actor']} cmd={' '.join(run['argv'])}"
+        )
     lines.append(f"Reports [reported]: {len(info['reports'])}")
     for r in info["reports"]:
         ex = f" executor={r['executor']}" if r.get("executor") else ""
@@ -185,7 +199,14 @@ def _format_task_show(info: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    run_tail: list[str] = []
+    if "--" in raw_args:
+        split_at = raw_args.index("--")
+        if "run" in raw_args[:split_at]:
+            run_tail = raw_args[split_at + 1:]
+            raw_args = raw_args[:split_at]
+    args = parser.parse_args(raw_args)
     try:
         store_dir = resolve_store_dir(args.repo, args.store)
 
@@ -316,6 +337,35 @@ def main(argv: list[str] | None = None) -> int:
                     f"ceiling={res['mechanical_ceiling']} counts={res['counts']}"
                 )
             return 0
+
+        if args.command == "run":
+            rec = record_run(
+                store_dir,
+                repo=args.repo,
+                task_id=args.task_id,
+                argv=run_tail,
+                shell=args.shell,
+                timeout=args.timeout,
+                actor=args.actor,
+            )
+            raw_output = rec.pop("_raw_output")
+            if args.json:
+                _print_json(rec)
+            else:
+                stdout_bytes = getattr(sys.stdout, "buffer", None)
+                if stdout_bytes is not None:
+                    stdout_bytes.write(raw_output)
+                    stdout_bytes.flush()
+                else:
+                    sys.stdout.write(raw_output.decode("utf-8", errors="replace"))
+                    sys.stdout.flush()
+                print(
+                    f"[agentledger] {rec['run_id']} recorded: exit_code={rec['exit_code']} timed_out={rec['timed_out']} "
+                    f"workspace_after={rec['workspace_after']['digest'][:12]}"
+                    f"{' (partial)' if rec['workspace_after']['partial'] else ''}",
+                    file=sys.stderr,
+                )
+            return wrapper_exit_code(rec)
 
         if args.command == "export":
             res = export_task(store_dir, task_id=args.task_id, out_path=args.out)
