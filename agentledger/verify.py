@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from agentledger.runs import workspace_digest
 from agentledger.snapshot import git
 from agentledger.store import (
     StoreError,
@@ -255,6 +256,107 @@ def _extract_content_hashes(snapshot: dict[str, Any]) -> dict[str, str]:
     return out
 
 
+_RUN_ID_RE = re.compile(r"\[(run-\d{4,})\]")
+_CLAIM_EXIT_RE = re.compile(r"\bexit(?:\s*code)?\s*[:=]?\s*(-?\d+)", re.IGNORECASE)
+_SUCCESS_WORD_RE = re.compile(r"\b(ok|pass|passed|passing|success|successful|succeeded)\b", re.IGNORECASE)
+_COMMAND_BOUNDARY = " =-:(,;"
+
+
+def _command_variants(argv: list[str]) -> list[str]:
+    """Spellings of a recorded command that a report may use (full program path or bare program name)."""
+    if not argv:
+        return []
+    program = argv[0].replace("\\", "/").rsplit("/", 1)[-1]
+    variants = [" ".join(argv), " ".join([program, *argv[1:]])]
+    if program.lower().endswith(".exe"):
+        variants.append(" ".join([program[:-4], *argv[1:]]))
+    return [" ".join(v.split()).casefold() for v in variants]
+
+
+def _claim_text_without_run_ids(claim: str) -> str:
+    text = _RUN_ID_RE.sub("", claim).replace("`", "").strip()
+    text = re.sub(r"^[-*+]\s+", "", text)
+    return " ".join(text.split())
+
+
+def _claim_tail_after_command(claim_text: str, argv: list[str]) -> str | None:
+    """Return the claim text after the recorded command, or None if the claim does not start with it."""
+    folded = claim_text.casefold()
+    for variant in _command_variants(argv):
+        if folded == variant:
+            return ""
+        if folded.startswith(variant) and folded[len(variant)] in _COMMAND_BOUNDARY:
+            return claim_text[len(variant):]
+    return None
+
+
+def _evaluate_command_claims(
+    claims: list[dict[str, Any]],
+    runs_dir: Path,
+    end_snap: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Check every report claim that cites ``[run-NNNN]`` against the recorded run."""
+    end_digest = workspace_digest(end_snap) if end_snap else None
+    results: list[dict[str, Any]] = []
+    for item in claims:
+        claim_text = _claim_text_without_run_ids(item["claim"])
+        for run_id in _RUN_ID_RE.findall(item["claim"]):
+            entry: dict[str, Any] = {
+                "section": item["section"],
+                "claim": item["claim"],
+                "run_id": run_id,
+                "provenance": "derived",
+            }
+            run_path = runs_dir / f"{run_id}.json"
+            record = _read_json(run_path) if run_path.is_file() else None
+            if not isinstance(record, dict):
+                entry.update(status="contradicted", detail="cited run was not found in the store")
+                results.append(entry)
+                continue
+            argv = [str(a) for a in record.get("argv") or []]
+            entry["run"] = {
+                "argv": argv,
+                "exit_code": record.get("exit_code"),
+                "timed_out": bool(record.get("timed_out")),
+                "actor": record.get("actor"),
+            }
+            exit_code = record.get("exit_code")
+            failed = exit_code != 0 or bool(record.get("timed_out")) or bool(record.get("start_error"))
+            outcome = "timed out" if record.get("timed_out") else f"exit {exit_code}"
+            tail = _claim_tail_after_command(claim_text, argv)
+            if tail is None:
+                entry.update(
+                    status="contradicted",
+                    detail="the claim does not start with the command the cited run recorded: " + " ".join(argv),
+                )
+                results.append(entry)
+                continue
+            claimed = _CLAIM_EXIT_RE.search(tail)
+            if claimed is not None and int(claimed.group(1)) != exit_code:
+                entry.update(status="contradicted", detail=f"claim says exit {claimed.group(1)} but the run recorded {outcome}")
+            elif failed:
+                if claimed is None and _SUCCESS_WORD_RE.search(tail):
+                    entry.update(status="contradicted", detail=f"claim reports success but the run recorded {outcome}")
+                else:
+                    entry.update(status="corroborated", detail=f"the run recorded {outcome}")
+            else:
+                after = record.get("workspace_after") or {}
+                if end_digest is None or after.get("partial") or end_digest["partial"]:
+                    entry.update(
+                        status="corroborated_freshness_unknown",
+                        detail="exit 0 recorded, but the workspace digest cannot be compared with the end snapshot",
+                    )
+                elif after.get("digest") == end_digest["digest"]:
+                    entry.update(status="corroborated", detail="exit 0 on the final workspace state")
+                else:
+                    entry.update(
+                        status="corroborated_stale",
+                        detail="exit 0 recorded, but the workspace changed after this run",
+                    )
+            results.append(entry)
+    return results
+
+
 def _operation_summary(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return the current worktree's operation_in_progress record, or None when it is absent."""
     if snapshot is None:
@@ -359,6 +461,13 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_unknown"]],
         *(["- (none)"] if not v["scope_unknown"] else []),
         "",
+        "## Command Claims With Recorded Runs [derived]",
+        *[
+            f"- {e['run_id']} {e['section']}: **{e['status']}** - {e['detail']} (claim: {e['claim']})"
+            for e in v.get("command_claim_evaluations", [])
+        ],
+        *(["- (none)"] if not v.get("command_claim_evaluations") else []),
+        "",
         "## Unverified Non-File Claims [reported]",
         *[f"- [{c['section']}] {c['claim']} -> {c['status']}" for c in v["unverified_claims"]],
         *(["- (none)"] if not v["unverified_claims"] else []),
@@ -431,6 +540,16 @@ def verify_task(
             operation_flags.append(
                 f"{label} snapshot was taken with Git operation state '{record['state']}' ({names}); file evidence may be unreliable"
             )
+
+    cited_claims = [c for c in parsed["unverified_claims"] if _RUN_ID_RE.search(c["claim"])]
+    uncited_claims = [c for c in parsed["unverified_claims"] if not _RUN_ID_RE.search(c["claim"])]
+    command_evals = _evaluate_command_claims(cited_claims, tdir / "runs", end_snap)
+    command_contradictions = [e for e in command_evals if e["status"] == "contradicted"]
+    command_flags = [
+        f"{e['run_id']}: {e['detail']}"
+        for e in command_evals
+        if e["status"] in ("corroborated_stale", "corroborated_freshness_unknown")
+    ]
 
     committed_paths: list[str] | str = []
     commit_count: int | None = None
@@ -552,15 +671,18 @@ def verify_task(
             reasons.append("end snapshot is missing")
         if not parsed["claims_parsed"]:
             reasons.append("report has no parsable Files section (claims_parsed=false)")
-    elif contradictions or scope_violations:
+    elif contradictions or scope_violations or command_contradictions:
         ceiling = "needs_changes"
         if contradictions:
             reasons.append(f"{len(contradictions)} contradicted file claim(s)")
         if scope_violations:
             reasons.append(f"{len(scope_violations)} scope violation(s)")
-    elif ambiguous_preexisting or scope_unknown or operation_flags:
+        for e in command_contradictions:
+            reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
+    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags:
         ceiling = "no_objections_with_unknowns"
         reasons.extend(operation_flags)
+        reasons.extend(command_flags)
         if ambiguous_preexisting:
             reasons.append(f"{len(ambiguous_preexisting)} ambiguous pre-existing path(s) without comparable hashes")
         if scope_unknown:
@@ -579,7 +701,10 @@ def verify_task(
         "scope_violations": len(scope_violations),
         "scope_unknown": len(scope_unknown),
         "ambiguous_preexisting": len(ambiguous_preexisting),
-        "unverified_non_file_claims": len(parsed["unverified_claims"]),
+        "unverified_non_file_claims": len(uncited_claims),
+        "command_claims_corroborated": sum(1 for e in command_evals if e["status"] == "corroborated"),
+        "command_claims_stale_or_unknown": len(command_flags),
+        "command_claims_contradicted": len(command_contradictions),
     }
 
     v_dir = tdir / "verification"
@@ -605,7 +730,8 @@ def verify_task(
         "unreported_changes": unreported_changes,
         "scope_violations": scope_violations,
         "scope_unknown": scope_unknown,
-        "unverified_claims": parsed["unverified_claims"],
+        "unverified_claims": uncited_claims,
+        "command_claim_evaluations": command_evals,
         "warnings": warnings,
         "counts": counts,
         "mechanical_ceiling": ceiling,

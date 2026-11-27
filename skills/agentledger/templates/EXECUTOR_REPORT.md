@@ -12,10 +12,11 @@
 - renamed: `<old_path> => <new_path>`
 
 ## Commands run
-- `<command>` => exit `<code>`
+(Run each command and every test through `python -m agentledger run <TASK-ID> --actor <NAME> -- <command>` and end its line with the run id it prints. Start the line with the exact command. A line without a run id stays unverified.)
+- `<command>` => exit `<code>` [run-NNNN]
 
 ## Tests
-- `<command>` => `<summary line>`
+- `<command>` => `<summary line>` [run-NNNN]
 
 ## Deviations
 - `<none or description>`
