@@ -1,6 +1,6 @@
 # AgentLedger — Decision Register
 
-**Version:** 0.3.0-draft | **Date:** 2026-11-26
+**Version:** 0.3.1-draft | **Date:** 2026-11-26
 
 This register is the authority for distinguishing owner-approved decisions from proposals. Do not infer approval from inclusion in an architecture document.
 
@@ -56,6 +56,7 @@ This register is the authority for distinguishing owner-approved decisions from 
 | AL-P011 | Support sequential workflow first; defer concurrency | Proposed | Does not close future multi-run support |
 | AL-P012 | Treat executor reports and repository content as untrusted input | Proposed | Security baseline recommendation |
 | AL-P013 | Record evidence provenance and distinguish claims from observations | Proposed | Strongly recommended; detailed schema open |
+| AL-P014 | Record command runs through a tool-run wrapper so command and test claims can be checked (see `architecture/COMMAND_EVIDENCE_PROPOSAL.md`) | Proposed | Owner questions listed in that document; CI evidence considered separately |
 
 ## Open questions
 

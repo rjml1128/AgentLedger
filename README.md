@@ -9,7 +9,7 @@ AgentLedger preserves durable engineering context so a different AI orchestrator
 - `agentledger.verify`: mechanical comparison of an executor report against baseline and end snapshots. It computes a ceiling and issues no verdict.
 - `scripts/agentledger-snapshot.py`, `scripts/agentledger.py`: command-line entry points.
 - `skills/agentledger/`: `resume`, `delegate`, `verify` procedures and task, executor-prompt and executor-report templates.
-- `tests/`: unit and scratch-repository integration tests (49; one slow test is opt-in).
+- `tests/`: unit and scratch-repository integration tests (54; one slow test is opt-in).
 
 The implementation is an interim Python 3 standard-library one, not a final CLI language decision.
 
@@ -41,7 +41,7 @@ Run commands inside a Git repository. The standalone snapshot script prints JSON
 
 The collector records status for linked worktrees in the same Git common directory and counts commits reachable from local branches but from no locally available `refs/remotes/*` ref. Remote-tracking refs may be stale; no network fetch is performed.
 
-It does not inventory ignored files, recursively inspect submodules, capture stash contents, fingerprint the full tree, identify who made a change, or act as a backup/recovery artifact. Collection is sequential, so concurrent changes can produce observations from slightly different moments. Content hashes let verification detect a change inside a file that was already dirty at baseline, within the hashing limits above. Each worktree reports `operation_in_progress` (`none`, `in_progress`, `conflicts_only` or `unknown`, with merge, cherry_pick, revert, bisect, rebase, am or sequencer), read from Git state files; `verify` does not use it yet.
+It does not inventory ignored files, recursively inspect submodules, capture stash contents, fingerprint the full tree, identify who made a change, or act as a backup/recovery artifact. Collection is sequential, so concurrent changes can produce observations from slightly different moments. Content hashes let verification detect a change inside a file that was already dirty at baseline, within the hashing limits above. Each worktree reports `operation_in_progress` (`none`, `in_progress`, `conflicts_only` or `unknown`, with merge, cherry_pick, revert, bisect, rebase, am or sequencer), read from Git state files; `verify` caps its ceiling at `no_objections_with_unknowns` when the baseline or end snapshot is not `none`.
 
 The skill is not yet self-contained: the collector and CLI live outside the skill directory, and the state-card template and richer retry/interruption records are missing. These are known gaps.
 
