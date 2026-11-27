@@ -56,7 +56,7 @@ DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05
 
 1. (Done) Reconciliation merged.
 2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows. (The unchanged-pre-existing-untracked case is now observed working in the live store's TASK-0003 verification.)
-3. Operation-in-progress detection (AL-OP-001) and its use in `verify` (AL-VER-001) are done. Next: `architecture/COMMAND_EVIDENCE_PROPOSAL.md` (AL-P014) awaits the owner's answers to its section 9.
+3. Operation-in-progress detection (AL-OP-001) and its use in `verify` (AL-VER-001) are done. Next: `architecture/COMMAND_EVIDENCE_PROPOSAL.md` (AL-P014) was approved by the owner on 2026-11-27 (CI deferred); implement AL-CMD-001, then AL-CMD-002.
 4. Address the remaining dogfooding gaps in `dogfooding/RECORD_001_M1_TO_M31.md` (chiefly: claims about commands and tests are unverified, and actor attribution is unconfirmed) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
 
 Do not expand into a Rust CLI or hosted service without evidence that the interim approach is inadequate.

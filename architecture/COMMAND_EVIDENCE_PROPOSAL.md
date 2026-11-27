@@ -1,7 +1,8 @@
 # Command Evidence - Design Proposal
 
-**Status:** Proposed (AL-P014). Not approved, not implemented. Written by the technical lead, 2026-11-27.
-**Decision needed from the owner:** section 9.
+**Status:** Approved by the owner on 2026-11-27 as the technical lead recommended (the owner replied "Approved" to the recommendations below); not yet implemented. Written by the technical lead, 2026-11-27.
+**Owner decisions (section 9):** 1 recording wrapper: approved. 2 executor prompts require `run` for tests and cited commands, unrecorded claims stay unverified: approved. 3 CI: approved only as a later, separate decision after AL-CMD-001/002; the workflow file itself needs a further explicit go once GitHub Actions availability is checked. 4 1 MiB output cap: approved.
+**Recommended order:** AL-CMD-001, AL-CMD-002, AL-CI-001, AL-CMD-003.
 
 ## 1. The problem, with numbers
 
