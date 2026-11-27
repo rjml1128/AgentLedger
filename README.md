@@ -20,6 +20,7 @@ Requires Python 3.10+ and Git. Windows passed the full suite and a store round t
 
 ```bash
 python -m unittest discover -s tests -v
+python scripts/run_tests.py            # same tests, one process per test file in parallel (much faster on Windows)
 python scripts/agentledger-snapshot.py --pretty
 python -m agentledger --help
 ```
