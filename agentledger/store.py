@@ -647,6 +647,20 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "prompts": prompts,
         "snapshots": snapshots,
         "reports": reports,
+        "runs": [
+            {
+                "run_id": e["data"]["run_id"],
+                "argv": e["data"]["argv"],
+                "exit_code": e["data"]["exit_code"],
+                "timed_out": e["data"]["timed_out"],
+                "actor": e.get("actor"),
+                "at": e["at"],
+                "workspace_after_digest": e["data"].get("workspace_after_digest"),
+                "provenance": e["provenance"],
+            }
+            for e in events
+            if e.get("type") == "command_run"
+        ],
         "latest_verification": latest_verification,
         "latest_verdict": latest_verdict,
         "unknowns": unknowns,

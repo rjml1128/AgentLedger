@@ -45,6 +45,10 @@ python -m agentledger export TASK-0001
 python scripts/agentledger-snapshot.py --no-hash
 ```
 
+## Recording commands
+
+`python -m agentledger run TASK-ID [--actor NAME] [--timeout SECONDS] [--shell] -- COMMAND [ARGS...]` runs the command in the repository, prints its output, and records what happened as observed evidence under the task: the command, exit code, timing, the output (stored up to 1 MiB, hashed in full) and a digest of the workspace before and after. Put the options before `--`. The process exit code is the command's own (124 on timeout, 127 if it could not start; 2 is also used for AgentLedger's own errors, so use `--json` when it matters). Two runs with the same `workspace_after` digest ran against the same HEAD and changed-file contents. Run tests through it, for example `python -m agentledger run TASK-0001 --actor cline -- python -m unittest discover -s tests`, so a "tests passed" claim can be checked. Output may contain sensitive text.
+
 ## Operations in progress
 
 Each worktree in a snapshot has `operation_in_progress`: `state` is `none`, `in_progress` (a merge, rebase, cherry-pick, revert, am or bisect is paused or running; see `operations`), `conflicts_only` (unmerged paths but no operation) or `unknown`. A snapshot taken in `in_progress` or `conflicts_only` state is not a clean baseline; resolve or abort the operation first. `verify` reads this field from the baseline and end snapshots: if either is not `none`, the mechanical ceiling is at most `no_objections_with_unknowns` and the reason names the snapshot and operation. Snapshots taken before this field existed only produce a warning.
