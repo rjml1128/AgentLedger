@@ -357,6 +357,57 @@ def _evaluate_command_claims(
     return results
 
 
+def _evaluate_required_checks(
+    checks: list[str],
+    runs_dir: Path,
+    end_snap: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Judge each required check by the latest recorded run of exactly that command (any actor).
+
+    met: exit 0 on the final workspace state. failed: the latest run did not exit 0. stale: exit 0, but the
+    workspace changed afterwards. freshness_unknown: exit 0, but digests cannot be compared. missing: no run.
+    """
+    end_digest = workspace_digest(end_snap) if end_snap else None
+    records: list[tuple[int, dict[str, Any]]] = []
+    for path in sorted(runs_dir.glob("run-*.json")) if runs_dir.is_dir() else []:
+        record = _read_json(path)
+        if isinstance(record, dict) and isinstance(record.get("run_number"), int):
+            records.append((record["run_number"], record))
+    records.sort(key=lambda item: item[0])
+    results: list[dict[str, Any]] = []
+    for check in checks:
+        wanted = " ".join(str(check).split()).casefold()
+        entry: dict[str, Any] = {"check": check, "provenance": "derived"}
+        matching = [
+            rec for _, rec in records
+            if wanted in _command_variants([str(a) for a in rec.get("argv") or []])
+        ]
+        if not matching:
+            entry.update(status="missing", detail="no recorded run of this command", run_id=None)
+            results.append(entry)
+            continue
+        latest = matching[-1]
+        entry["run_id"] = latest.get("run_id")
+        entry["actor"] = latest.get("actor")
+        exit_code = latest.get("exit_code")
+        if exit_code != 0 or latest.get("timed_out") or latest.get("start_error"):
+            outcome = "timed out" if latest.get("timed_out") else f"exit {exit_code}"
+            entry.update(status="failed", detail=f"the latest run recorded {outcome}")
+        else:
+            after = latest.get("workspace_after") or {}
+            if end_digest is None or after.get("partial") or end_digest["partial"]:
+                entry.update(
+                    status="freshness_unknown",
+                    detail="exit 0 recorded, but the workspace digest cannot be compared with the end snapshot",
+                )
+            elif after.get("digest") == end_digest["digest"]:
+                entry.update(status="met", detail="exit 0 on the final workspace state")
+            else:
+                entry.update(status="stale", detail="exit 0 recorded, but the workspace changed after this run")
+        results.append(entry)
+    return results
+
+
 def _operation_summary(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return the current worktree's operation_in_progress record, or None when it is absent."""
     if snapshot is None:
@@ -468,6 +519,13 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         ],
         *(["- (none)"] if not v.get("command_claim_evaluations") else []),
         "",
+        "## Required Checks [derived]",
+        *[
+            f"- `{e['check']}`: **{e['status']}** - {e['detail']}" + (f" ({e['run_id']})" if e.get("run_id") else "")
+            for e in v.get("required_checks", [])
+        ],
+        *(["- (none declared)"] if not v.get("required_checks") else []),
+        "",
         "## Unverified Non-File Claims [reported]",
         *[f"- [{c['section']}] {c['claim']} -> {c['status']}" for c in v["unverified_claims"]],
         *(["- (none)"] if not v["unverified_claims"] else []),
@@ -549,6 +607,15 @@ def verify_task(
         f"{e['run_id']}: {e['detail']}"
         for e in command_evals
         if e["status"] in ("corroborated_stale", "corroborated_freshness_unknown")
+    ]
+
+    required = [str(c) for c in task_record.get("checks") or []]
+    check_evals = _evaluate_required_checks(required, tdir / "runs", end_snap)
+    check_failures = [e for e in check_evals if e["status"] == "failed"]
+    check_flags = [
+        f"required check '{e['check']}': " + (e["detail"] if e["status"] != "missing" else "no recorded run")
+        for e in check_evals
+        if e["status"] in ("missing", "stale", "freshness_unknown")
     ]
 
     committed_paths: list[str] | str = []
@@ -671,7 +738,7 @@ def verify_task(
             reasons.append("end snapshot is missing")
         if not parsed["claims_parsed"]:
             reasons.append("report has no parsable Files section (claims_parsed=false)")
-    elif contradictions or scope_violations or command_contradictions:
+    elif contradictions or scope_violations or command_contradictions or check_failures:
         ceiling = "needs_changes"
         if contradictions:
             reasons.append(f"{len(contradictions)} contradicted file claim(s)")
@@ -679,10 +746,13 @@ def verify_task(
             reasons.append(f"{len(scope_violations)} scope violation(s)")
         for e in command_contradictions:
             reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
-    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags:
+        for e in check_failures:
+            reasons.append(f"required check failed ({e['run_id']}): {e['check']}: {e['detail']}")
+    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags:
         ceiling = "no_objections_with_unknowns"
         reasons.extend(operation_flags)
         reasons.extend(command_flags)
+        reasons.extend(check_flags)
         if ambiguous_preexisting:
             reasons.append(f"{len(ambiguous_preexisting)} ambiguous pre-existing path(s) without comparable hashes")
         if scope_unknown:
@@ -706,6 +776,13 @@ def verify_task(
         "command_claims_stale_or_unknown": len(command_flags),
         "command_claims_contradicted": len(command_contradictions),
     }
+    if required:
+        counts.update({
+            "checks_met": sum(1 for e in check_evals if e["status"] == "met"),
+            "checks_failed": len(check_failures),
+            "checks_stale_or_unknown": sum(1 for e in check_evals if e["status"] in ("stale", "freshness_unknown")),
+            "checks_missing": sum(1 for e in check_evals if e["status"] == "missing"),
+        })
 
     v_dir = tdir / "verification"
     num, v_json_path = _next_numbered_path(v_dir, "verification", ".json")
@@ -732,6 +809,7 @@ def verify_task(
         "scope_unknown": scope_unknown,
         "unverified_claims": uncited_claims,
         "command_claim_evaluations": command_evals,
+        "required_checks": check_evals,
         "warnings": warnings,
         "counts": counts,
         "mechanical_ceiling": ceiling,
