@@ -6,11 +6,11 @@ AgentLedger preserves durable engineering context so a different AI orchestrator
 
 - `agentledger.snapshot`: bounded, read-only Git workspace observation (`0.2.0`), with SHA-256 content hashes of changed files by default.
 - `agentledger.store`, `agentledger.cli` (`python -m agentledger`): local task and evidence store: tasks, append-only events, verbatim prompts, snapshots, imported reports, verdicts, zip export.
-- `agentledger.verify`: mechanical comparison of an executor report against baseline and end snapshots, and of report lines that cite a recorded run (`[run-NNNN]`) against that run. It computes a ceiling and issues no verdict.
+- `agentledger.verify`: mechanical comparison of an executor report against baseline and end snapshots, of report lines that cite a recorded run (`[run-NNNN]`) against that run, and of required checks declared with `task new --check` against the recorded runs. It computes a ceiling and issues no verdict.
 - `agentledger.runs` (`python -m agentledger run TASK-ID -- COMMAND`): runs a command and records its exit code, output and workspace state as observed evidence.
 - `scripts/agentledger-snapshot.py`, `scripts/agentledger.py`: command-line entry points.
 - `skills/agentledger/`: `resume`, `delegate`, `verify` procedures and task, executor-prompt and executor-report templates.
-- `tests/`: unit and scratch-repository integration tests (76; one slow test is opt-in).
+- `tests/`: unit and scratch-repository integration tests (105 at the time of writing; one slow test is opt-in; the current count is in `handoffs/LATEST_HANDOFF.md`).
 
 The implementation is an interim Python 3 standard-library one, not a final CLI language decision.
 

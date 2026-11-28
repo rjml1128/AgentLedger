@@ -1,7 +1,7 @@
 # AgentLedger - Latest Handoff
 
 **Date:** 2026-11-28
-**Phase:** Command evidence (`run`, run-cited claim checks, required checks) and the Windows test-speed work are merged. Open: cross-model resume test, macOS and older Git, CI decision, required checks (AL-CMD-003).
+**Phase:** Command evidence (`run`, run-cited claim checks, required checks) and the Windows test-speed work are merged. Open: a second, harder resume test, macOS and older Git, CI decision, first live use of required checks.
 
 ## Product purpose
 
@@ -63,7 +63,7 @@ DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05
 
 1. (Done) Reconciliation merged.
 2. Windows validation is done (AL-VAL-001). Still open: macOS and an older Git; the default-store location on Windows. (The unchanged-pre-existing-untracked case is now observed working in the live store's TASK-0003 verification.)
-3. Done: operation-in-progress detection (AL-OP-001), its use in `verify` (AL-VER-001), the `run` command (AL-CMD-001) and run-cited claim checks (AL-CMD-002). The Windows slowness was investigated and reduced (AL-PERF-001 to 003). AL-CMD-003 (required checks, TASK-0011) and the branch-inventory fix (AL-PERF-004, TASK-0012) are done. Candidates next, in the technical lead's suggested order: a real cross-model resume test (the core claim is still untested); use `--check` on the next live task and see whether it helps; AL-CI-001 (CI on Linux, Windows and macOS; needs the owner's explicit go and a check that GitHub Actions is available); share setup between the tests in `test_required_checks.py` to cut Windows suite time.
+3. Done: operation-in-progress detection (AL-OP-001), its use in `verify` (AL-VER-001), the `run` command (AL-CMD-001) and run-cited claim checks (AL-CMD-002). The Windows slowness was investigated and reduced (AL-PERF-001 to 003). AL-CMD-003 (required checks, TASK-0011) and the branch-inventory fix (AL-PERF-004, TASK-0012) are done. RESUME TEST 001 (2026-11-28, one other model, read-only exam) passed with 22 of 24 points; see `dogfooding/RECORD_004_RESUME_TEST_001.md`. Candidates next, in the technical lead's suggested order: make `task show` print the verdict note (the working arrangement says the note shows who decided, but the CLI prints only the verdict and reviewer; found by the resume test); a second resume test on a different model with a harder task (resume an interrupted task, decide whether to re-dispatch); use `--check` on the next live task and see whether it helps; AL-CI-001 (CI on Linux, Windows and macOS; needs the owner's explicit go and a check that GitHub Actions is available); share setup between the tests in `test_required_checks.py` to cut Windows suite time.
 4. Address the remaining dogfooding gaps in `dogfooding/RECORD_001_M1_TO_M31.md` and `dogfooding/RECORD_002_TASKS_0004_TO_0007.md` (chiefly: most non-file claims are still unverified and run evidence is not tamper-proof) and run one real cross-model handoff per `dogfooding/VALIDATION_PLAN.md`, recording the result honestly, including failures.
 
 Do not expand into a Rust CLI or hosted service without evidence that the interim approach is inadequate.
