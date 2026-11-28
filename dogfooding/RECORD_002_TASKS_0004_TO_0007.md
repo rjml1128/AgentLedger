@@ -26,7 +26,7 @@ All four were accepted by the technical lead after an independent review (branch
 
 1. **Evidence is about what ran, not whether it was enough.** A recorded `exit 0` supports "this command ran and succeeded on this workspace state"; it does not say the tests cover the change. 8 to 22 non-file claims per task are still unverified, because executors cite a run only for the suite and not for other commands.
 2. **Run evidence is not tamper-proof.** The store is plain files; an executor with write access could alter a record. The tool says so; it detects honest mistakes (stale, wrong command, wrong exit code), not forgery.
-3. **Windows suite time is growing.** Executor-reported: 49 tests 79 s, 54 tests 90 s, 64 tests 118 s, 76 tests 165 s, against about 10 s on Linux. The cause is not investigated; the new tests take snapshots, which are slow on Windows.
+3. **Windows suite time was growing.** Executor-reported: 49 tests 79 s, 54 tests 90 s, 64 tests 118 s, 76 tests 165 s, against about 10 s on Linux. Investigated and reduced afterwards; see `dogfooding/RECORD_003_TEST_SPEED.md`.
 4. **Dispatch states.** From TASK-0005 the prompt required the executor to record `prepared` and `attempted` before any edit. Whether the timestamps in the store confirm that order was not independently checked.
 5. **Actor attribution.** New events carry the actor passed to `--actor`. Verdict events say `cline` although the decision is the technical lead's; the note says so. The tool compares names, not identities.
 6. **Not yet exercised.** A real cross-model resume test from the records alone; macOS and an older Git; the default-store location on Windows.
