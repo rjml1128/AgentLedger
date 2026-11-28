@@ -257,7 +257,10 @@ class SnapshotIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(Path(tmp))
             raw_path = os.fsencode(root) + b"/bad-\xff.txt"
-            fd = os.open(raw_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                fd = os.open(raw_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            except OSError as exc:  # for example macOS (APFS) rejects names that are not valid UTF-8
+                self.skipTest(f"this file system refuses non-UTF-8 file names: {exc}")
             os.write(fd, b"x")
             os.close(fd)
             snapshot = collect_snapshot(root, max_paths=None)
