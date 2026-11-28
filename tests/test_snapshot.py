@@ -52,6 +52,9 @@ def _get_template_repo() -> Path:
         tpl = Path(_TEMPLATE_DIR.name) / "tpl"
         tpl.mkdir(parents=True, exist_ok=True)
         git(["init", "-b", "main"], tpl)
+        # Background auto-maintenance can create lock files while the template is copied (seen on CI).
+        git(["config", "maintenance.auto", "false"], tpl)
+        git(["config", "gc.auto", "0"], tpl)
         (tpl / "base.txt").write_text("base\n", encoding="utf-8")
         git(["add", "base.txt"], tpl)
         git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], tpl)

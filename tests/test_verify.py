@@ -51,6 +51,9 @@ def _get_template_repo() -> Path:
         tpl = Path(_TEMPLATE_DIR.name) / "tpl"
         tpl.mkdir(parents=True, exist_ok=True)
         git(["init", "-b", "main"], tpl)
+        # Background auto-maintenance can create lock files while the template is copied (seen on CI).
+        git(["config", "maintenance.auto", "false"], tpl)
+        git(["config", "gc.auto", "0"], tpl)
         (tpl / "allowed_dir").mkdir(exist_ok=True)
         (tpl / "allowed_dir" / "a.py").write_text("a = 1\n", encoding="utf-8")
         (tpl / "excluded_dir").mkdir(exist_ok=True)
