@@ -19,8 +19,23 @@ from agentledger.snapshot import (
 GIT = shutil.which("git")
 
 
+GIT_TEST_IDENTITY = {
+    "GIT_AUTHOR_NAME": "AgentLedger Test",
+    "GIT_AUTHOR_EMAIL": "agentledger-test@example.invalid",
+    "GIT_COMMITTER_NAME": "AgentLedger Test",
+    "GIT_COMMITTER_EMAIL": "agentledger-test@example.invalid",
+}
+
+
 def git(args: list[str], cwd: Path, *, check: bool = True) -> bytes:
-    result = subprocess.run(["git", *args], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env={**os.environ, **GIT_TEST_IDENTITY},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
     if check and result.returncode:
         raise AssertionError(result.stderr.decode(errors="replace"))
     return result.stdout
