@@ -68,6 +68,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_prompt = task_sub.add_parser("prompt", help="Store verbatim prompt bytes for a task.")
     _add_common_options(p_prompt, suppress_defaults=True)
     p_prompt.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_prompt.add_argument(
+        "--expect-sha256", default=None, metavar="HASH",
+        help="Refuse to store the prompt unless its SHA-256 (CRLF as LF, trailing newlines removed) equals HASH",
+    )
     prompt_src = p_prompt.add_mutually_exclusive_group(required=True)
     prompt_src.add_argument("--file", help="Path to prompt file")
     prompt_src.add_argument("--stdin", action="store_true", help="Read prompt bytes from stdin")
@@ -167,7 +171,13 @@ def _format_task_show(info: dict[str, Any]) -> str:
         f"Prompts [reported]: {len(info['prompts'])}",
     ]
     for p in info["prompts"]:
-        lines.append(f"  - {p['filename']} sha256={p['sha256']} ({p['size']} bytes) [{p['provenance']}]")
+        check = (
+            "hash check: passed"
+            if p.get("expected_sha256_verified")
+            else "hash check: not requested"
+        )
+        normalized = f" normalized_sha256={p['normalized_sha256']}" if p.get("normalized_sha256") else ""
+        lines.append(f"  - {p['filename']} sha256={p['sha256']}{normalized} ({p['size']} bytes) [{p['provenance']}; {check}]")
     lines.append(f"Snapshots [observed]: {len(info['snapshots'])}")
     for s in info["snapshots"]:
         counts = s.get("change_counts") or {}
@@ -194,8 +204,12 @@ def _format_task_show(info: dict[str, Any]) -> str:
     if info.get("latest_verdict"):
         vd = info["latest_verdict"]
         lines.append(
-            f"Verdict [{vd['provenance']}]: {vd['verdict']} by {vd['reviewer']}"
+            f"Verdict [{vd['provenance']}]: {vd['verdict']} by {vd['reviewer']} "
+            f"(recorded by {vd.get('actor') or 'unknown'} at {vd['at']}, seq={vd.get('seq')}; "
+            f"{vd.get('count', 1)} verdict entries, latest shown)"
         )
+        if vd.get("note"):
+            lines.append(f"  note: {vd['note']}")
     lines.append("Not yet recorded / unknown [unknown]:")
     for item in info["unknowns"]:
         lines.append(f"  - {item}")
@@ -241,12 +255,22 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.task_command == "prompt":
                 raw = _read_input_bytes(args.file, args.stdin)
-                res = record_prompt(store_dir, task_id=args.task_id, raw_bytes=raw, actor=args.actor)
+                res = record_prompt(
+                    store_dir,
+                    task_id=args.task_id,
+                    raw_bytes=raw,
+                    actor=args.actor,
+                    expect_sha256=args.expect_sha256,
+                )
                 if args.json:
                     _print_json(res)
                     print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
                 else:
                     print(f"Recorded {res['prompt_file']} (sha256={res['sha256']}, size={res['size']})")
+                    print(
+                        f"  normalized_sha256={res['normalized_sha256']} "
+                        + ("[expected hash verified]" if res["expected_sha256_verified"] else "[no expected hash given]")
+                    )
                     print(SENSITIVE_DATA_NOTICE)
                 return 0
 

@@ -443,37 +443,65 @@ def record_snapshot(
     }
 
 
+def normalized_sha256(raw_bytes: bytes) -> str:
+    """SHA-256 of the bytes with CRLF turned into LF and trailing newlines removed.
+
+    This is the hash the paste-in prompt format asks the executor to print, so it does not depend on
+    the line endings the executor's editor wrote.
+    """
+    return hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n").rstrip(b"\n")).hexdigest()
+
+
 def record_prompt(
     store_dir: Path,
     *,
     task_id: str,
     raw_bytes: bytes,
     actor: str = "unknown",
+    expect_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Store exact prompt bytes without newline normalization and record sha256."""
+    """Store exact prompt bytes without newline normalization and record sha256.
+
+    With ``expect_sha256`` the normalized hash of the bytes must equal it, or nothing is stored.
+    """
     ensure_store(store_dir)
     tdir = _task_dir(store_dir, task_id)
+    normalized = normalized_sha256(raw_bytes)
+    if expect_sha256 is not None:
+        expected = expect_sha256.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise StoreError("--expect-sha256 must be 64 hexadecimal characters")
+        if expected != normalized:
+            raise StoreError(
+                f"prompt SHA-256 mismatch: expected {expected}, got {normalized}; nothing was stored"
+            )
     num, prompt_path = _next_numbered_path(tdir / "prompts", "prompt", ".md")
     _write_atomic_bytes(prompt_path, raw_bytes)
     sha256 = _sha256_bytes(raw_bytes)
     size = len(raw_bytes)
+    data: dict[str, Any] = {
+        "prompt_number": num,
+        "filename": prompt_path.name,
+        "sha256": sha256,
+        "normalized_sha256": normalized,
+        "size": size,
+    }
+    if expect_sha256 is not None:
+        data["expected_sha256_verified"] = True
     event = _append_event(
         tdir,
         event_type="prompt_recorded",
         actor=actor,
         provenance="reported",
-        data={
-            "prompt_number": num,
-            "filename": prompt_path.name,
-            "sha256": sha256,
-            "size": size,
-        },
+        data=data,
     )
     return {
         "task_id": task_id,
         "prompt_number": num,
         "prompt_file": str(prompt_path),
         "sha256": sha256,
+        "normalized_sha256": normalized,
+        "expected_sha256_verified": expect_sha256 is not None,
         "size": size,
         "seq": event["seq"],
     }
@@ -570,6 +598,8 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
             "prompt_number": e["data"]["prompt_number"],
             "filename": e["data"]["filename"],
             "sha256": e["data"]["sha256"],
+            "normalized_sha256": e["data"].get("normalized_sha256"),
+            "expected_sha256_verified": bool(e["data"].get("expected_sha256_verified")),
             "size": e["data"]["size"],
             "at": e["at"],
             "provenance": e["provenance"],
@@ -624,6 +654,9 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
             "verification_number": verdicts[-1]["data"].get("verification_number"),
             "note": verdicts[-1]["data"].get("note"),
             "at": verdicts[-1]["at"],
+            "seq": verdicts[-1].get("seq"),
+            "actor": verdicts[-1].get("actor"),
+            "count": len(verdicts),
             "provenance": verdicts[-1]["provenance"],
         }
         if verdicts

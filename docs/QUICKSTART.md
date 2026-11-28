@@ -16,6 +16,9 @@ python -m agentledger task new --title "Fix parser" --objective "Handle edge cas
 
 # 2. Store verbatim prompt bytes (--file or --stdin)
 python -m agentledger task prompt TASK-0001 --file prompt.md
+# Optional: refuse to store the prompt unless it matches the hash the orchestrator issued
+# (CRLF and trailing newlines are normalized; nothing is stored on a mismatch)
+python -m agentledger task prompt TASK-0001 --file prompt.md --expect-sha256 HASH
 
 # 3. Record dispatch state (prepared | attempted | acknowledged | uncertain)
 python -m agentledger task dispatch TASK-0001 --state prepared --prompt 1
