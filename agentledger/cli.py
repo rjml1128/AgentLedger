@@ -58,6 +58,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--objective", required=True, help="Task objective")
     p_new.add_argument("--allowed", nargs="*", default=[], help="Allowed scope paths")
     p_new.add_argument("--excluded", nargs="*", default=[], help="Excluded scope paths")
+    p_new.add_argument(
+        "--check", action="append", default=[], metavar="COMMAND",
+        help="Required check: a command that must have a passing recorded run on the final state (repeatable)",
+    )
     p_new.add_argument("--no-snapshot", action="store_true", help="Skip automatic baseline snapshot")
     p_new.add_argument("--no-hash", action="store_true", help="Disable content hashing in baseline snapshot")
 
@@ -157,6 +161,7 @@ def _format_task_show(info: dict[str, Any]) -> str:
         f"Objective [reported]: {info['objective']}",
         f"Scope allowed [reported]: {', '.join(info['scope']['allowed']) or '(none)'}",
         f"Scope excluded [reported]: {', '.join(info['scope']['excluded']) or '(none)'}",
+        f"Required checks [reported]: {'; '.join(info.get('checks') or []) or '(none)'}",
         f"Base commit [{info['base_commit_provenance']}]: {info['base_commit'] or 'null (unborn)'}",
         f"Dispatch state [{info['dispatch']['provenance']}]: {info['dispatch']['current_state']} ({info['dispatch']['history_count']} history entries)",
         f"Prompts [reported]: {len(info['prompts'])}",
@@ -222,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                     no_snapshot=args.no_snapshot,
                     no_hash=args.no_hash,
                     actor=args.actor,
+                    checks=args.check,
                 )
                 if args.json:
                     _print_json(res)

@@ -31,6 +31,9 @@ EXPORT_NOTICE = "Export may contain sensitive prompts, reports and paths."
 _TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
 
 
+MAX_REQUIRED_CHECKS = 20
+
+
 class StoreError(RuntimeError):
     """Raised on store, validation, or repository-identity errors."""
 
@@ -279,9 +282,19 @@ def create_task(
     no_snapshot: bool = False,
     no_hash: bool = False,
     actor: str = "unknown",
+    checks: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Create a new task, write ``task.json``, and optionally capture a baseline snapshot."""
+    """Create a new task, write ``task.json``, and optionally capture a baseline snapshot.
+
+    ``checks`` are required commands (for example the test command); ``verify`` reports whether a
+    recorded run of each one passed on the final workspace state.
+    """
     ensure_store(store_dir)
+    required_checks = [" ".join(str(item).split()) for item in (checks or [])]
+    if any(not item for item in required_checks):
+        raise StoreError("a required check must not be empty")
+    if len(required_checks) > MAX_REQUIRED_CHECKS or any(len(item) > 500 for item in required_checks):
+        raise StoreError(f"at most {MAX_REQUIRED_CHECKS} required checks of up to 500 characters each are allowed")
     if no_snapshot:
         root_commits = _repo_root_commits(repo)
         snap_data: dict[str, Any] | None = None
@@ -305,6 +318,7 @@ def create_task(
         "title": title,
         "objective": objective,
         "scope": scope,
+        "checks": required_checks,
         "base_commit": base_commit,
         "root_commits": root_commits,
         "created_at": _utc_now(),
@@ -321,6 +335,7 @@ def create_task(
             "title": title,
             "objective": objective,
             "scope": scope,
+            "checks": required_checks,
             "base_commit": base_commit,
         },
     )
@@ -637,6 +652,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "title": task_record["title"],
         "objective": task_record["objective"],
         "scope": task_record["scope"],
+        "checks": list(task_record.get("checks") or []),
         "base_commit": task_record.get("base_commit"),
         "base_commit_provenance": "observed" if snapshots else "unknown",
         "dispatch": {
