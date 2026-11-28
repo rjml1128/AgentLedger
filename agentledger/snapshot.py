@@ -370,9 +370,60 @@ def _branch_inventory(repo_root: str) -> tuple[list[dict[str, Any]], dict[str, A
     }
 
 
+_GIT_VERSION_CACHE: list[str | None] = []
+
+
 def _git_version() -> str | None:
-    result = git(["--version"], check=False)
-    return result.stdout.decode(errors="replace").strip() if result.returncode == 0 else None
+    """Return `git --version`, asked once per process (the installed Git does not change mid-run)."""
+    if not _GIT_VERSION_CACHE:
+        result = git(["--version"], check=False)
+        _GIT_VERSION_CACHE.append(result.stdout.decode(errors="replace").strip() if result.returncode == 0 else None)
+    return _GIT_VERSION_CACHE[0]
+
+
+def _repo_locations(requested: str) -> tuple[str, str]:
+    """Return (repo_root, common_dir) for *requested* using one Git process, with the old three-step fallback.
+
+    The fallback keeps the original errors for bare repositories and for paths that are not repositories.
+    """
+    combined = git(
+        ["-C", requested, "rev-parse", "--is-bare-repository", "--show-toplevel", "--git-common-dir"],
+        check=False,
+    )
+    lines = combined.stdout.split(b"\n") if combined.returncode == 0 else []
+    if len(lines) >= 3 and lines[0].strip() == b"false":
+        repo_root = os.path.realpath(_decode(lines[1].strip()))
+        common_raw = _decode(lines[2].strip())
+        common_dir = os.path.realpath(common_raw if os.path.isabs(common_raw) else os.path.join(repo_root, common_raw))
+        return repo_root, common_dir
+    bare = git(["-C", requested, "rev-parse", "--is-bare-repository"], check=False)
+    if bare.returncode != 0:
+        raise GitError("not a Git repository or repository is unavailable")
+    if bare.stdout.strip() == b"true":
+        raise GitError("bare repositories are not supported for workspace snapshots")
+    root_result = git(["-C", requested, "rev-parse", "--show-toplevel"])
+    repo_root = os.path.realpath(_decode(root_result.stdout.strip()))
+    common_result = git(["-C", repo_root, "rev-parse", "--git-common-dir"])
+    common_raw = _decode(common_result.stdout.strip())
+    common_dir = os.path.realpath(common_raw if os.path.isabs(common_raw) else os.path.join(repo_root, common_raw))
+    return repo_root, common_dir
+
+
+def collect_workspace_state(path: str | Path = ".", *, max_paths: int | None = None) -> dict[str, Any]:
+    """Cheap subset of a snapshot for `workspace_digest`: HEAD plus the current worktree's changes and hashes.
+
+    Uses 3 Git processes instead of about 12. The result has the same `repository.head` and
+    `current_worktree` fields that `workspace_digest` reads, so digests equal those of `collect_snapshot`.
+    """
+    repo_root, _common = _repo_locations(os.fspath(path))
+    head_result = git(["-C", repo_root, "rev-parse", "--verify", "HEAD"], check=False)
+    head = _decode(head_result.stdout.strip()) if head_result.returncode == 0 else None
+    current = _status_summary(repo_root, max_paths=max_paths, include_hashes=True)
+    return {
+        "observation": {"git_version": _git_version()},
+        "repository": {"head": head},
+        "current_worktree": current,
+    }
 
 
 def _path_id(path: str) -> str:
@@ -387,17 +438,7 @@ def collect_snapshot(
     include_hashes: bool = True,
 ) -> dict[str, Any]:
     requested = os.fspath(path)
-    bare = git(["-C", requested, "rev-parse", "--is-bare-repository"], check=False)
-    if bare.returncode != 0:
-        raise GitError("not a Git repository or repository is unavailable")
-    if bare.stdout.strip() == b"true":
-        raise GitError("bare repositories are not supported for workspace snapshots")
-
-    root_result = git(["-C", requested, "rev-parse", "--show-toplevel"])
-    repo_root = os.path.realpath(_decode(root_result.stdout.strip()))
-    common_result = git(["-C", repo_root, "rev-parse", "--git-common-dir"])
-    common_raw = _decode(common_result.stdout.strip())
-    common_dir = os.path.realpath(common_raw if os.path.isabs(common_raw) else os.path.join(repo_root, common_raw))
+    repo_root, common_dir = _repo_locations(requested)
 
     head_result = git(["-C", repo_root, "rev-parse", "--verify", "HEAD"], check=False)
     head = _decode(head_result.stdout.strip()) if head_result.returncode == 0 else None
