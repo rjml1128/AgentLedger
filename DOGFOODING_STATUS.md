@@ -1,7 +1,7 @@
 # AgentLedger Dogfooding Status
 
 **Date:** 2026-11-26
-**Status:** Collector 0.2.0, task store, and mechanical verifier implemented and locally tested on Linux (Windows validated by an executor run, AL-VAL-001). macOS not validated, and not yet used for a real cross-model handoff.
+**Status:** Collector 0.2.0, task store, and mechanical verifier implemented and locally tested on Linux (Windows validated by an executor run, AL-VAL-001). macOS passes the suite in CI (AL-CI-001). Resume test 001 (read-only exam, one model) passed; no live cross-model hand-over yet.
 
 ## Current implementation
 
@@ -55,7 +55,7 @@ Executed by the Cline coding agent on the owner's machine (Python 3.15.0, Git 2.
 
 ## Important limits and outstanding validation
 
-- Windows: validated by an executor run (see AL-VAL-001 above; reported, not observed by the technical lead). macOS: not tested. Older Git: not tested.
+- Windows: validated by an executor run (see AL-VAL-001 above; reported, not observed by the technical lead). macOS: passed in CI (AL-CI-001, Git 2.56, 2026-11-28; only the test suite). Older Git: not tested.
 - Very large real repositories, thousands of branches, many worktrees, and concurrent executor races: not tested.
 - Collection is sequential and not atomic. The store assumes a single writer per task.
 - Test speed (AL-PERF-001 to 003, TASK-0008 to 0010, merged through PR #12): the Windows slowness was traced to Git process starts (about 66 ms each). `scripts/run_tests.py` runs test files in parallel and the product starts fewer Git processes. Technical-lead run at `910c0fa` (Linux): 89 tests OK, 1 skipped. Executor-reported Windows: 145.9 s sequential, about 69 to 70 s parallel (earlier 165 s for 76 tests); not observed by the technical lead. See `dogfooding/RECORD_003_TEST_SPEED.md`.

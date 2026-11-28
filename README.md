@@ -16,7 +16,7 @@ The implementation is an interim Python 3 standard-library one, not a final CLI 
 
 ## Quick start
 
-Requires Python 3.10+ and Git. Windows passed the full suite and a store round trip in an executor run (AL-VAL-001, reported rather than observed by the technical lead). macOS and older Git releases have not been validated.
+Requires Python 3.10+ and Git. CI (`.github/workflows/tests.yml`) runs the suite on Linux with Python 3.10 and 3.13, Windows and macOS with Python 3.13, all with Git 2.56; all four passed on 2026-11-28. Windows also passed a store round trip in an executor run (AL-VAL-001, reported rather than observed by the technical lead). Older Git releases have not been validated, and CI does not cover the default store location on Windows or a cross-platform store round trip.
 
 ```bash
 python -m unittest discover -s tests -v
