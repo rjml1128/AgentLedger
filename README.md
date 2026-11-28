@@ -10,7 +10,7 @@ AgentLedger preserves durable engineering context so a different AI orchestrator
 - `agentledger.runs` (`python -m agentledger run TASK-ID -- COMMAND`): runs a command and records its exit code, output and workspace state as observed evidence.
 - `scripts/agentledger-snapshot.py`, `scripts/agentledger.py`: command-line entry points.
 - `skills/agentledger/`: `resume`, `delegate`, `verify` procedures and task, executor-prompt and executor-report templates.
-- `tests/`: unit and scratch-repository integration tests (105 at the time of writing; one slow test is opt-in; the current count is in `handoffs/LATEST_HANDOFF.md`).
+- `tests/`: unit and scratch-repository integration tests (one slow test is opt-in; the current count is in `handoffs/LATEST_HANDOFF.md`).
 
 The implementation is an interim Python 3 standard-library one, not a final CLI language decision.
 
