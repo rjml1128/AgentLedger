@@ -20,6 +20,10 @@ This register is the authority for distinguishing owner-approved decisions from 
 | AL-D003 | Formalize product and architecture before implementation | Approved | Owner confirmed |
 | AL-D004 | Dogfood AgentLedger during its own development and maintain separate project records | Approved | Owner confirmed |
 | AL-D005 | Chat-only operation is the baseline; filesystem, shell, Git, and CLI are optional enhancements | Approved | Owner explicitly agreed on 2026-11-25 |
+| AL-D006 | Storage and persistence (DEC-01, DEC-02): the task store lives under `<git-common-dir>/agentledger/` and saves automatically, never inside the tracked tree | Approved | Owner approved on 2026-11-29, accepting the arrangement in use since AL-TL007 (which AL-D006 confirms; AL-TL002 stays as the default for the snapshot command alone). A separate private repository remains possible later. |
+| AL-D007 | Synchronization (DEC-03): no automatic sync; the owner moves records between machines by manual export | Approved | Owner approved on 2026-11-29. An import command is not authorized; it would be a new decision. |
+| AL-D008 | Recovery artifacts (DEC-05): authorized per case by the owner; each executor prompt states the Git actions allowed | Approved | Owner approved on 2026-11-29. No standing authorization for any executor. |
+| AL-D009 | Secret scanning (DEC-06): AgentLedger is not a secret scanner; manual review and the existing export warnings stay; the project never claims secrets are removed | Approved | Owner approved on 2026-11-29. Optional scanner integration is not authorized. |
 
 ## Implementation authorization — not a product decision
 

@@ -59,7 +59,7 @@ Integrity check for every executor task (added after TASK-0013): the technical l
 
 ## Open owner decisions
 
-DEC-01 canonical storage location, DEC-02 persistence model, DEC-03 sync, DEC-05 recovery-artifact authorization, DEC-06 secret scanning, DEC-09 approval workflow per tier, DEC-10 retention. Details in `architecture/WORKSPACE_OBSERVATION_DECISION_PROPOSALS.md`. None blocks the next steps below.
+Owner decisions still open: DEC-09 approval workflow per capability tier, DEC-10 retention and pruning. Approved by the owner on 2026-11-29: DEC-01 and DEC-02 (storage under the Git common dir, auto-saved; AL-D006), DEC-03 (no sync, manual export; AL-D007), DEC-05 (recovery artifacts per case; AL-D008), DEC-06 (not a secret scanner; AL-D009). See `decisions/DECISION_REGISTER.md`. Details of the proposals are in `architecture/WORKSPACE_OBSERVATION_DECISION_PROPOSALS.md`. None blocks the next steps below.
 
 ## CI (AL-CI-001, merged after PR #18)
 
