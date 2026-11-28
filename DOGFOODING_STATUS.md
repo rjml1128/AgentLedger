@@ -32,6 +32,8 @@ AGENTLEDGER_SLOW_TESTS=1 python3 -m unittest tests.test_snapshot -v
 python3 -m agentledger --help
 ```
 
+Historical results below are kept as dated evidence; for the current test count and state see `handoffs/LATEST_HANDOFF.md`.
+
 Results (commit `bed733d`, before operation detection): 38 tests ran, all passed, 1 skipped by default (the 30,000-untracked-file bounded-output test). With `AGENTLEDGER_SLOW_TESTS=1` the 19 snapshot tests all passed, including that one. Per file: `test_snapshot` 19, `test_store` 6, `test_verify` 12, `test_entrypoints` 1.
 
 Earlier records reported 15 tests (collector hardening run) and, in the gap assessment, 16 passed and 1 skipped on Windows with Python 3.15 and Git 2.56. Those runs predate the store and verifier and have not been re-observed by the current technical lead.
