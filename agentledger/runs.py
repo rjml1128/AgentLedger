@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from agentledger.snapshot import GitError, collect_snapshot
+from agentledger.snapshot import GitError, collect_workspace_state
 from agentledger.store import (
     StoreError,
     _append_event,
@@ -71,7 +71,7 @@ def workspace_digest(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 def _digest_now(repo: str | Path) -> tuple[dict[str, Any], dict[str, Any]]:
     try:
-        snap = collect_snapshot(repo, max_paths=None, include_hashes=True)
+        snap = collect_workspace_state(repo, max_paths=None)
     except GitError as exc:
         raise StoreError(str(exc)) from exc
     return workspace_digest(snap), snap
