@@ -18,9 +18,9 @@ Partial marks:
 
 The records were enough for a weak model on a different tool to find the state of the project, explain the messy tasks (TASK-0013, 0014, 0015) without inventing a story, and give a safe next action. That is the first test where the ledger itself, not only the docs, carried the answers.
 
-## Still unexplained
+## TASK-0014 explained
 
-TASK-0014 (an earlier "Prompt hash check" attempt with 4 runs, no verdict). The timeline fits an earlier attempt that produced the 21:51 commit, but no record says so. The owner has not confirmed it.
+The owner confirmed on 2026-11-29 that TASK-0014 was an abandoned earlier attempt at the same feature (AL-INT-001) and that it can be re-run if needed; it was not. It is recorded as `rejected` by the technical lead with a note saying it is superseded by TASK-0015 and that `rejected` here means "not used as evidence", not "bad code". The ledger has no "abandoned" verdict.
 
 ## Not tested
 
