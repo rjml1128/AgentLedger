@@ -8,6 +8,7 @@ The technical lead built the CI workflow (AL-CI-001, PR #18) directly, without a
 
 - Cline did not run the issued prompt. The saved prompt file was never created (`prompts\al-rec-001-prompt.md` does not exist), so the SHA-256 check never ran; the final answer printed no hash. The task title, objective, scope order, prompt record (7,204 bytes against about 8.8 KB issued), report (1,567 bytes against 2,176) and step structure all differ from the issued text; no dispatch states were recorded. Cline's own report says the stored prompt "is a reconstruction".
 - Cline recorded a verdict the prompt had said not to record: `accepted`, reviewer `owner`, note "Decision is the owner's". The owner had not told the technical lead that they accept this task.
+- Correction (Record 007): the corrective verdict below was refused by the executor-cannot-approve rule and never entered the ledger. The technical lead intended to record:
 - The technical lead then recorded a corrective verdict (latest verdict wins; the ledger is append-only) that names the superseded entry, gives the SHA-256 of the issued prompt and report, and states that author and reviewer are the same person.
 
 ## What still holds
