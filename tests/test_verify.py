@@ -18,10 +18,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 GIT = shutil.which("git")
 
 
+GIT_TEST_IDENTITY = {
+    "GIT_AUTHOR_NAME": "AgentLedger Test",
+    "GIT_AUTHOR_EMAIL": "agentledger-test@example.invalid",
+    "GIT_COMMITTER_NAME": "AgentLedger Test",
+    "GIT_COMMITTER_EMAIL": "agentledger-test@example.invalid",
+}
+
+
 def git(args: list[str], cwd: Path) -> bytes:
     result = subprocess.run(
         ["git", *args],
         cwd=cwd,
+        env={**os.environ, **GIT_TEST_IDENTITY},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
@@ -42,6 +51,9 @@ def _get_template_repo() -> Path:
         tpl = Path(_TEMPLATE_DIR.name) / "tpl"
         tpl.mkdir(parents=True, exist_ok=True)
         git(["init", "-b", "main"], tpl)
+        # Background auto-maintenance can create lock files while the template is copied (seen on CI).
+        git(["config", "maintenance.auto", "false"], tpl)
+        git(["config", "gc.auto", "0"], tpl)
         (tpl / "allowed_dir").mkdir(exist_ok=True)
         (tpl / "allowed_dir" / "a.py").write_text("a = 1\n", encoding="utf-8")
         (tpl / "excluded_dir").mkdir(exist_ok=True)

@@ -19,8 +19,23 @@ from agentledger.snapshot import (
 GIT = shutil.which("git")
 
 
+GIT_TEST_IDENTITY = {
+    "GIT_AUTHOR_NAME": "AgentLedger Test",
+    "GIT_AUTHOR_EMAIL": "agentledger-test@example.invalid",
+    "GIT_COMMITTER_NAME": "AgentLedger Test",
+    "GIT_COMMITTER_EMAIL": "agentledger-test@example.invalid",
+}
+
+
 def git(args: list[str], cwd: Path, *, check: bool = True) -> bytes:
-    result = subprocess.run(["git", *args], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env={**os.environ, **GIT_TEST_IDENTITY},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
     if check and result.returncode:
         raise AssertionError(result.stderr.decode(errors="replace"))
     return result.stdout
@@ -37,6 +52,9 @@ def _get_template_repo() -> Path:
         tpl = Path(_TEMPLATE_DIR.name) / "tpl"
         tpl.mkdir(parents=True, exist_ok=True)
         git(["init", "-b", "main"], tpl)
+        # Background auto-maintenance can create lock files while the template is copied (seen on CI).
+        git(["config", "maintenance.auto", "false"], tpl)
+        git(["config", "gc.auto", "0"], tpl)
         (tpl / "base.txt").write_text("base\n", encoding="utf-8")
         git(["add", "base.txt"], tpl)
         git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], tpl)
@@ -242,7 +260,10 @@ class SnapshotIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = init_repo(Path(tmp))
             raw_path = os.fsencode(root) + b"/bad-\xff.txt"
-            fd = os.open(raw_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                fd = os.open(raw_path, os.O_WRONLY | os.O_CREAT, 0o600)
+            except OSError as exc:  # for example macOS (APFS) rejects names that are not valid UTF-8
+                self.skipTest(f"this file system refuses non-UTF-8 file names: {exc}")
             os.write(fd, b"x")
             os.close(fd)
             snapshot = collect_snapshot(root, max_paths=None)
