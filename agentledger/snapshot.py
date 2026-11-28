@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -49,6 +50,7 @@ def git(
     cwd: str | bytes | Path | None = None,
     *,
     check: bool = True,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run Git with optional index writes and repository fsmonitor disabled."""
     command = [
@@ -62,6 +64,8 @@ def git(
     env["GIT_OPTIONAL_LOCKS"] = "0"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_PAGER"] = "cat"
+    if extra_env:
+        env.update(extra_env)
     result = subprocess.run(
         command,
         cwd=os.fspath(cwd) if cwd is not None else None,
@@ -315,16 +319,75 @@ def _worktree_records(repo_root: str) -> list[dict[str, Any]]:
     return entries
 
 
+LOCAL_ONLY_WALK_LIMIT = 20000
+_TRACK_AHEAD_RE = re.compile(r"ahead (\d+)")
+_TRACK_BEHIND_RE = re.compile(r"behind (\d+)")
+
+
+def _parse_track(track: str) -> tuple[bool, int | None, int | None] | None:
+    """Parse `%(upstream:track)` (C locale) into (gone, ahead, behind); None if the text is not recognized."""
+    text = track.strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+    if text == "gone":
+        return True, None, None
+    if text == "":
+        return False, 0, 0
+    ahead = _TRACK_AHEAD_RE.search(text)
+    behind = _TRACK_BEHIND_RE.search(text)
+    if not ahead and not behind:
+        return None
+    return False, int(ahead.group(1)) if ahead else 0, int(behind.group(1)) if behind else 0
+
+
+def _local_only_counts(repo_root: str, tips: dict[str, str]) -> tuple[dict[str, int], int] | None:
+    """Count, per branch tip, the commits reachable from it and from no refs/remotes/* ref, using one Git process.
+
+    Returns (counts by branch ref, total across all local branches) or None when the commit graph
+    is too large or Git failed; the caller then falls back to one Git process per branch.
+    """
+    result = git(
+        ["rev-list", f"--max-count={LOCAL_ONLY_WALK_LIMIT + 1}", "--parents", "--branches", "--not", "--remotes"],
+        repo_root,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    parents: dict[str, list[str]] = {}
+    for line in result.stdout.splitlines():
+        parts = line.decode("ascii", errors="replace").split()
+        if parts:
+            parents[parts[0]] = parts[1:]
+    if len(parents) > LOCAL_ONLY_WALK_LIMIT:
+        return None
+    counts: dict[str, int] = {}
+    for ref, tip in tips.items():
+        seen: set[str] = set()
+        stack = [tip] if tip in parents else []
+        while stack:
+            commit = stack.pop()
+            if commit in seen:
+                continue
+            seen.add(commit)
+            stack.extend(parent for parent in parents[commit] if parent in parents and parent not in seen)
+        counts[ref] = len(seen)
+    return counts, len(parents)
+
+
 def _branch_inventory(repo_root: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    # LC_ALL=C keeps the `[ahead N, behind M]` / `[gone]` text parseable; one process lists every branch.
     result = git([
         "for-each-ref",
         "--format=%(refname)%09%(objectname)%09%(upstream)%09%(upstream:track)",
         "refs/heads",
-    ], repo_root)
+    ], repo_root, extra_env={"LC_ALL": "C", "LANGUAGE": "C"})
     branches: list[dict[str, Any]] = []
     all_lines = [line for line in result.stdout.splitlines() if line]
-    for line in all_lines[:MAX_BRANCHES]:
-        parts = line.split(b"\t")
+    selected = all_lines[:MAX_BRANCHES]
+    rows = [line.split(b"\t") for line in selected]
+    tips = {_decode(parts[0]): _decode(parts[1]) for parts in rows if len(parts) >= 4}
+    walked = _local_only_counts(repo_root, tips)
+    for parts in rows:
         if len(parts) < 4:
             continue
         full_ref, commit_b, upstream_b, tracking_b = parts[:4]
@@ -337,16 +400,23 @@ def _branch_inventory(repo_root: str) -> tuple[list[dict[str, Any]], dict[str, A
         upstream_gone = False
         ahead = behind = None
         if upstream:
-            exists = git(["show-ref", "--verify", "--quiet", upstream], repo_root, check=False)
-            upstream_gone = exists.returncode != 0
-            if not upstream_gone:
-                counts = git(["rev-list", "--left-right", "--count", full_ref_s + "..." + upstream], repo_root, check=False)
-                if counts.returncode == 0:
-                    values = counts.stdout.strip().split()
-                    if len(values) == 2:
-                        ahead, behind = int(values[0]), int(values[1])
-        local_only = git(["rev-list", "--count", full_ref_s, "--not", "--remotes"], repo_root, check=False)
-        local_only_count = int(local_only.stdout.strip() or b"0") if local_only.returncode == 0 else None
+            parsed = _parse_track(tracking or "")
+            if parsed is not None:
+                upstream_gone, ahead, behind = parsed
+            else:
+                exists = git(["show-ref", "--verify", "--quiet", upstream], repo_root, check=False)
+                upstream_gone = exists.returncode != 0
+                if not upstream_gone:
+                    counts = git(["rev-list", "--left-right", "--count", full_ref_s + "..." + upstream], repo_root, check=False)
+                    if counts.returncode == 0:
+                        values = counts.stdout.strip().split()
+                        if len(values) == 2:
+                            ahead, behind = int(values[0]), int(values[1])
+        if walked is not None:
+            local_only_count: int | None = walked[0][full_ref_s]
+        else:
+            local_only = git(["rev-list", "--count", full_ref_s, "--not", "--remotes"], repo_root, check=False)
+            local_only_count = int(local_only.stdout.strip() or b"0") if local_only.returncode == 0 else None
         branches.append({
             "name": name,
             "head": commit,
@@ -359,8 +429,11 @@ def _branch_inventory(repo_root: str) -> tuple[list[dict[str, Any]], dict[str, A
             "tracking_summary": tracking,
         })
 
-    total = git(["rev-list", "--count", "--branches", "--not", "--remotes"], repo_root, check=False)
-    total_count = int(total.stdout.strip() or b"0") if total.returncode == 0 else None
+    if walked is not None:
+        total_count: int | None = walked[1]
+    else:
+        total = git(["rev-list", "--count", "--branches", "--not", "--remotes"], repo_root, check=False)
+        total_count = int(total.stdout.strip() or b"0") if total.returncode == 0 else None
     return branches, {
         "total": len(all_lines),
         "included": len(branches),
