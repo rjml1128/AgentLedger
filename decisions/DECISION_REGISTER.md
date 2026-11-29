@@ -24,6 +24,7 @@ This register is the authority for distinguishing owner-approved decisions from 
 | AL-D007 | Synchronization (DEC-03): no automatic sync; the owner moves records between machines by manual export | Approved | Owner approved on 2026-11-29. An import command is not authorized; it would be a new decision. |
 | AL-D008 | Recovery artifacts (DEC-05): authorized per case by the owner; each executor prompt states the Git actions allowed | Approved | Owner approved on 2026-11-29. No standing authorization for any executor. |
 | AL-D009 | Secret scanning (DEC-06): AgentLedger is not a secret scanner; manual review and the existing export warnings stay; the project never claims secrets are removed | Approved | Owner approved on 2026-11-29. Optional scanner integration is not authorized. |
+| AL-D010 | Version 1 is defined by `architecture/V1_DEFINITION_PROPOSAL.md` (8 criteria and the ordered task list); "version 1" means every criterion met and the release recorded as an owner decision | Approved | Owner approved on 2026-11-29 ("merged and approved"). DEC-09 and DEC-10 may stay open if the release notes say so. |
 
 ## Implementation authorization — not a product decision
 
