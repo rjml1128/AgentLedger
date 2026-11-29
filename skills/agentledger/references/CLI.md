@@ -1,0 +1,38 @@
+# AgentLedger command reference
+
+The tool is a Python 3.10+ standard-library program that needs Git. From a checkout of AgentLedger run `python -m agentledger ...` in the repository you are working on (use `--repo PATH` from elsewhere). Nothing needs installing. The store of records lives outside the working tree at `<git-common-dir>/agentledger/` (override: `--store PATH` or the environment variable `AGENTLEDGER_HOME`). Every command accepts `--repo PATH`, `--store PATH`, `--json` and `--actor NAME` (who is recording; default `unknown`). Without a shell, use the chat-only path in `SKILL.md` instead.
+
+## The usual order
+
+```bash
+python -m agentledger task new --title "Fix parser" --objective "Handle edge case" --allowed agentledger/ --check "python scripts/run_tests.py"
+python -m agentledger task prompt TASK-0001 --file prompt.md --expect-sha256 HASH
+python -m agentledger task dispatch TASK-0001 --state prepared --prompt 1
+python -m agentledger task dispatch TASK-0001 --state attempted --prompt 1 --executor worker-1
+python -m agentledger run TASK-0001 --actor worker-1 -- python scripts/run_tests.py
+python -m agentledger snapshot --task TASK-0001 --label end --note "After changes"
+python -m agentledger report import TASK-0001 --file report.md --executor worker-1
+python -m agentledger verify TASK-0001
+python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead --note "why"
+python -m agentledger task show TASK-0001
+python -m agentledger task show TASK-0001 --workspace
+python -m agentledger task list
+python -m agentledger export TASK-0001
+```
+
+## What each command does
+
+- `task new` creates the task and takes a baseline snapshot. `--allowed` and `--excluded` list paths; `--check "COMMAND"` (repeatable) declares a command that must have a passing recorded run.
+- `task prompt` stores the exact bytes of the prompt that was sent. With `--expect-sha256 HASH` it refuses, and stores nothing, unless the prompt matches the hash the orchestrator issued (the hash is of the text with CRLF turned into LF and trailing newlines removed, UTF-8, SHA-256). Use `--stdin` instead of `--file` to pipe the text in.
+- `task dispatch` records a state: `prepared`, `attempted`, `acknowledged` or `uncertain`. Only `acknowledged` says the executor confirmed receipt.
+- `run TASK-ID [--actor NAME] [--timeout SECONDS] [--shell] -- COMMAND` runs a command, prints its output and records the command, exit code, output and a digest of the workspace before and after. Options go before `--`. The exit code is the command's own (124 on timeout, 127 if it could not start).
+- `snapshot --task TASK-ID --label baseline|checkpoint|end` records the Git state. `--no-hash` skips content hashing.
+- `report import TASK-ID --file report.md --executor NAME` stores the executor's report verbatim (`--stdin` also works).
+- `verify TASK-ID` compares the report with the snapshots and the recorded runs. It prints a mechanical ceiling, not a verdict. It refuses when there is no report. `--report N` picks a report.
+- `task verdict TASK-ID --verdict accepted|rejected|needs_changes|unable_to_verify --reviewer NAME [--note TEXT]` records a verdict. The tool refuses a reviewer who is an executor of the task. The latest verdict wins; the earlier ones stay.
+- `task show TASK-ID` prints a summary with a provenance label on every line and a list of what is unknown. With `--workspace` it also compares each recorded run with the current workspace (`unchanged`, `CHANGED`, `unknown`); it starts Git and writes nothing. After a commit it can show CHANGED for runs whose contents are identical (HEAD moved): a false alarm is possible, false comfort is not.
+- `task list` lists tasks. `export TASK-ID --out FILE.zip` writes the task folder and a SHA-256 manifest. Records may contain sensitive text; the tool is not a secret scanner.
+
+## Records are plain files
+
+Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.

@@ -7,4 +7,4 @@
 5. Check acceptance criteria, regressions, security implications, compatibility, and governance compliance.
 6. Identify missing, contradictory, stale, or unattributed evidence.
 7. Return exactly one verdict: `accepted`, `rejected`, `needs_changes`, or `unable_to_verify`.
-8. The executor cannot approve its own work. The orchestrator recommends; the owner retains final acceptance authority unless explicitly delegated.
+8. The executor cannot approve its own work. The orchestrator recommends; the owner retains final acceptance authority unless it is explicitly delegated. The handoff's "Working arrangement" says who holds it. See `references/EVIDENCE.md`.

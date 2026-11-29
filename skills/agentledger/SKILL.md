@@ -17,6 +17,18 @@ AgentLedger preserves engineering intent, execution history, and workspace evide
 - If dispatch or executor status is uncertain, do not resend work automatically.
 - Preserve incomplete work and unknowns rather than manufacturing a clean completion narrative.
 
+## Install and run
+
+AgentLedger is a Python 3.10+ standard-library command line tool that needs Git. There is nothing to install: from a checkout run `python -m agentledger ...` in the repository you are working on. The full command list is in `references/CLI.md`. Evidence, verification and verdict rules are in `references/EVIDENCE.md`. Without a shell, work chat-only: ask the user to paste the task files or a snapshot, and mark every fact reported or unknown.
+
+## Reference files
+
+- `references/CLI.md`: commands and what each records.
+- `references/EVIDENCE.md`: provenance labels, what the records can prove, verification ceilings, verdict rules, integrity checks.
+- `templates/STATE_CARD.md`: the summary to write when resuming or handing over.
+- `templates/INTERRUPTION_RECORD.md`: what to write when work stops without a report.
+- `templates/TASK.md`, `templates/EXECUTOR_PROMPT_BOILERPLATE.md`, `templates/EXECUTOR_REPORT.md`: task, prompt and report formats.
+
 ## Procedures
 
 - `resume`: follow `procedures/resume.md`.
