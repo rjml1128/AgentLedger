@@ -1,4 +1,4 @@
-# TASK-XXXX — <short outcome>
+# TASK-XXXX - <short outcome>
 
 - Status: proposed
 - Priority: normal
