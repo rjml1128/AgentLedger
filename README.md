@@ -14,6 +14,17 @@ AgentLedger preserves durable engineering context so a different AI orchestrator
 
 The implementation is an interim Python 3 standard-library one, not a final CLI language decision.
 
+## Install
+
+From a checkout of this repository, in a virtual environment or your user site:
+
+```bash
+python -m pip install .
+agentledger --version
+```
+
+This installs the `agentledger` command (no dependencies, Python 3.10+ and Git required); `python -m agentledger` works too. The version comes from `agentledger/snapshot.py` (`VERSION`) and is shown by `agentledger --version`. The skill folder `skills/agentledger/` is not part of the installed package: copy it from the checkout to where your AI tool reads skills. CI builds and installs the package on Linux, Windows and macOS (Python 3.13) and smoke-tests the installed copy. Not published to PyPI, and not yet tested with older Python or pip versions or with an editable install.
+
 ## Quick start
 
 Requires Python 3.10+ and Git. CI (`.github/workflows/tests.yml`) runs the suite on Linux with Python 3.10 and 3.13, Windows and macOS with Python 3.13, all with Git 2.56; all four passed on 2026-11-28. Windows also passed a store round trip in an executor run (AL-VAL-001, reported rather than observed by the technical lead). Older Git releases have not been validated, and CI does not cover the default store location on Windows or a cross-platform store round trip.

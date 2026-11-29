@@ -75,3 +75,29 @@ jobs:
       - name: Tests (plain unittest, as a cross-check)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: python -m unittest discover -s tests
+
+  package:
+    # AL-PKG-001: build and install the package the way a user would, then smoke-test the installed copy.
+    name: package ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the package
+        run: python -m pip install .
+
+      - name: Smoke-test the installed package
+        run: python scripts/package_smoke.py
