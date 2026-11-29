@@ -69,6 +69,23 @@ def workspace_digest(snapshot: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def run_freshness(run: dict[str, Any], current: dict[str, Any]) -> str:
+    """Compare one recorded run with the current workspace digest.
+
+    ``unchanged``: the digests are equal and both are complete. ``changed``: they differ. ``unknown``: the run or the
+    current digest is partial, or the run has no recorded digest, so equality would prove too little.
+    """
+    recorded = run.get("workspace_after_digest")
+    if not isinstance(recorded, str) or run.get("workspace_after_partial") or current.get("partial"):
+        return "unknown"
+    return "unchanged" if recorded == current.get("digest") else "changed"
+
+
+def current_workspace_digest(repo: str | Path) -> dict[str, Any]:
+    """Digest of the repository's present state, computed exactly as a recorded run computes it."""
+    return _digest_now(repo)[0]
+
+
 def _digest_now(repo: str | Path) -> tuple[dict[str, Any], dict[str, Any]]:
     try:
         snap = collect_workspace_state(repo, max_paths=None)
