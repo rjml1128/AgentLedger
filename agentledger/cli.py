@@ -7,7 +7,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from agentledger.runs import DEFAULT_TIMEOUT_SECONDS, record_run, wrapper_exit_code
+from agentledger.runs import (
+    DEFAULT_TIMEOUT_SECONDS,
+    current_workspace_digest,
+    record_run,
+    run_freshness,
+    wrapper_exit_code,
+)
 from agentledger.snapshot import GitError
 from agentledger.store import (
     EXPORT_NOTICE,
@@ -87,6 +93,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_show = task_sub.add_parser("show", help="Show task summary with provenance and unknowns.")
     _add_common_options(p_show, suppress_defaults=True)
     p_show.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_show.add_argument(
+        "--workspace",
+        action="store_true",
+        help="Also compare each recorded run with the current workspace (starts Git; never writes).",
+    )
 
     p_list = task_sub.add_parser("list", help="List tasks in the store.")
     _add_common_options(p_list, suppress_defaults=True)
@@ -159,6 +170,13 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=True, indent=2))
 
 
+_FRESHNESS_TEXT = {
+    "unchanged": " [workspace unchanged since this run]",
+    "changed": " [workspace CHANGED since this run: its result may be stale]",
+    "unknown": " [freshness unknown: digests cannot be compared]",
+}
+
+
 def _format_task_show(info: dict[str, Any]) -> str:
     lines = [
         f"Task: {info['task_id']} - {info['title']}",
@@ -190,7 +208,10 @@ def _format_task_show(info: dict[str, Any]) -> str:
         lines.append(
             f"  - {run['run_id']} exit_code={run['exit_code']} timed_out={run['timed_out']} "
             f"actor={run['actor']} cmd={' '.join(run['argv'])}"
+            + _FRESHNESS_TEXT.get(run.get("freshness"), "")
         )
+    if info["runs"] and not any("freshness" in run for run in info["runs"]):
+        lines.append("  (run freshness not checked; add --workspace to compare each run with the current workspace)")
     lines.append(f"Reports [reported]: {len(info['reports'])}")
     for r in info["reports"]:
         ex = f" executor={r['executor']}" if r.get("executor") else ""
@@ -292,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.task_command == "show":
                 info = show_task(store_dir, task_id=args.task_id)
+                if args.workspace:
+                    current = current_workspace_digest(args.repo)
+                    for run in info["runs"]:
+                        run["freshness"] = run_freshness(run, current)
                 if args.json:
                     _print_json(info)
                 else:

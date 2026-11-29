@@ -705,6 +705,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
                 "actor": e.get("actor"),
                 "at": e["at"],
                 "workspace_after_digest": e["data"].get("workspace_after_digest"),
+                "workspace_after_partial": e["data"].get("workspace_after_partial"),
                 "provenance": e["provenance"],
             }
             for e in events

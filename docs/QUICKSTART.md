@@ -32,6 +32,8 @@ python -m agentledger report import TASK-0001 --file report.md --executor worker
 
 # 6. Inspect task summary (with observed / reported / unknown provenance) or list tasks
 python -m agentledger task show TASK-0001
+# Add --workspace to compare each recorded run with the current workspace (unchanged, CHANGED, or unknown); it starts Git and writes nothing
+python -m agentledger task show TASK-0001 --workspace
 python -m agentledger task list
 
 # 7. Mechanically verify report claims against baseline and end snapshots
