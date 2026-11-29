@@ -32,7 +32,7 @@ python -m agentledger report import TASK-0001 --file report.md --executor worker
 
 # 6. Inspect task summary (with observed / reported / unknown provenance) or list tasks
 python -m agentledger task show TASK-0001
-# Add --workspace to compare each recorded run with the current workspace (unchanged, CHANGED, or unknown); it starts Git and writes nothing
+# Add --workspace to compare each recorded run with the current workspace (unchanged, CHANGED, or unknown); it starts Git and writes nothing. A commit moves HEAD, so runs made before a commit then show CHANGED even if the contents are identical: it can raise a false alarm, never false comfort
 python -m agentledger task show TASK-0001 --workspace
 python -m agentledger task list
 
