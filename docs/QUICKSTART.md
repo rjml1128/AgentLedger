@@ -1,6 +1,6 @@
 # AgentLedger Quickstart
 
-Requires Python 3.10+ and Git. Run via `python -m agentledger` or `python scripts/agentledger.py`.
+Requires Python 3.10+ and Git. Install from a checkout with `python -m pip install .` (then run `agentledger --version`), or run without installing via `python -m agentledger` or `python scripts/agentledger.py`.
 
 ## Store Location
 

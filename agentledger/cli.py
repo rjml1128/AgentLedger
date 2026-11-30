@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from agentledger import __version__
 from agentledger.runs import (
     DEFAULT_TIMEOUT_SECONDS,
     current_workspace_digest,
@@ -49,6 +50,7 @@ def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: b
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentledger", description="AgentLedger task and evidence store CLI.")
+    parser.add_argument("--version", action="version", version=f"agentledger {__version__}")
     _add_common_options(parser, suppress_defaults=False)
 
     subparsers = parser.add_subparsers(dest="command", required=True)

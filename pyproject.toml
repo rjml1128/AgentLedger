@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentledger"
+dynamic = ["version"]
+description = "Durable engineering records so another AI orchestrator can continue software work."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+]
+
+[project.scripts]
+agentledger = "agentledger.cli:main"
+
+[tool.setuptools]
+packages = ["agentledger"]
+
+[tool.setuptools.dynamic]
+version = { attr = "agentledger.snapshot.VERSION" }
