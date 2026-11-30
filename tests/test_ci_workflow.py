@@ -41,6 +41,14 @@ class CiWorkflowTests(unittest.TestCase):
         for trigger in ("pull_request", "push"):
             self.assertIn("branches: [main]", trigger_block(self.text, trigger))
 
+    def test_an_old_git_job_builds_a_pinned_commit_and_checks_it_is_the_one_in_use(self) -> None:
+        parts = self.text.split("\n  old-git:\n", 1)
+        self.assertEqual(len(parts), 2, "no old-git job in the workflow")
+        job = parts[1]
+        for needle in ("--branch v2.25.1", "c522f061d551c9bb8684a7c3859b2ece4499b56b", "$GITHUB_PATH",
+                       'test "$(git --version)" = "git version 2.25.1"', "python scripts/run_tests.py"):
+            self.assertIn(needle, job)
+
     def test_the_test_matrix_is_unchanged(self) -> None:
         for needle in ("ubuntu-latest", "windows-latest", "macos-latest", 'python: "3.10"', "python scripts/run_tests.py"):
             self.assertIn(needle, self.text)

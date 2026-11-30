@@ -43,7 +43,8 @@ def _get_template_repo() -> Path:
         _TEMPLATE_DIR = tempfile.TemporaryDirectory()
         tpl = Path(_TEMPLATE_DIR.name) / "tpl"
         tpl.mkdir(parents=True, exist_ok=True)
-        git(["init", "-b", "main"], tpl)
+        git(["init"], tpl)
+        git(["symbolic-ref", "HEAD", "refs/heads/" + "main"], tpl)
         # Background auto-maintenance can create lock files while the template is copied (seen on CI).
         git(["config", "maintenance.auto", "false"], tpl)
         git(["config", "gc.auto", "0"], tpl)
@@ -59,7 +60,8 @@ def init_repo(root: Path, *, branch: str = "main") -> Path:
         shutil.copytree(_get_template_repo(), root, dirs_exist_ok=True)
         return root
     root.mkdir(parents=True, exist_ok=True)
-    git(["init", "-b", branch], root)
+    git(["init"], root)
+    git(["symbolic-ref", "HEAD", "refs/heads/" + branch], root)
     (root / "app.py").write_text("print('hello')\n", encoding="utf-8")
     git(["add", "app.py"], root)
     git(["-c", "user.name=AgentLedger Test", "-c", "user.email=agentledger-test@example.invalid", "commit", "-m", "initial"], root)
@@ -248,7 +250,8 @@ class TaskStoreTests(unittest.TestCase):
             repo_a = init_repo(Path(tmp) / "repo-a")
             repo_b = Path(tmp) / "repo-b"
             repo_b.mkdir(parents=True, exist_ok=True)
-            git(["init", "-b", "main"], repo_b)
+            git(["init"], repo_b)
+            git(["symbolic-ref", "HEAD", "refs/heads/" + "main"], repo_b)
             git(["config", "user.name", "AgentLedger Test"], repo_b)
             git(["config", "user.email", "agentledger-test@example.invalid"], repo_b)
             (repo_b / "other.txt").write_text("different root history\n", encoding="utf-8")
