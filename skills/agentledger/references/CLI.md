@@ -30,7 +30,7 @@ python -m agentledger export TASK-0001
 - `report import TASK-ID --file report.md --executor NAME` stores the executor's report verbatim (`--stdin` also works).
 - `verify TASK-ID` compares the report with the snapshots and the recorded runs. It prints a mechanical ceiling, not a verdict. It refuses when there is no report. `--report N` picks a report.
 - `task verdict TASK-ID --verdict accepted|rejected|needs_changes|unable_to_verify --reviewer NAME [--note TEXT]` records a verdict. The tool refuses a reviewer who is an executor of the task. The latest verdict wins; the earlier ones stay.
-- `task show TASK-ID` prints a summary with a provenance label on every line and a list of what is unknown. With `--workspace` it also compares each recorded run with the current workspace (`unchanged`, `CHANGED`, `unknown`); it starts Git and writes nothing. After a commit it can show CHANGED for runs whose contents are identical (HEAD moved): a false alarm is possible, false comfort is not.
+- `task show TASK-ID` prints a summary with a provenance label on every line, the latest dispatch state of each prompt, and a list of what is unknown. With `--workspace` it also compares each recorded run with the current workspace (`unchanged`, `CHANGED`, `unknown`); it starts Git and writes nothing. After a commit it can show CHANGED for runs whose contents are identical (HEAD moved): a false alarm is possible, false comfort is not.
 - `task list` lists tasks. `export TASK-ID --out FILE.zip` writes the task folder and a SHA-256 manifest. Records may contain sensitive text; the tool is not a secret scanner.
 
 ## Records are plain files

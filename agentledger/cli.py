@@ -190,6 +190,20 @@ def _format_task_show(info: dict[str, Any]) -> str:
         f"Dispatch state [{info['dispatch']['provenance']}]: {info['dispatch']['current_state']} ({info['dispatch']['history_count']} history entries)",
         f"Prompts [reported]: {len(info['prompts'])}",
     ]
+    by_prompt = info["dispatch"].get("by_prompt") or []
+    if by_prompt:
+        # Insert the per-prompt dispatch lines right after the headline.
+        per_prompt = ["  Dispatch by prompt (latest entry for each):"]
+        for item in by_prompt:
+            which = f"prompt {item['prompt_number']}" if item["prompt_number"] is not None else "no prompt number"
+            extra = []
+            if item.get("executor"):
+                extra.append(f"executor {item['executor']}")
+            if item.get("note"):
+                extra.append(f"note: {item['note']}")
+            per_prompt.append(f"    - {which}: {item['state']}" + (f" ({'; '.join(extra)})" if extra else ""))
+        index = next(i for i, line in enumerate(lines) if line.startswith("Dispatch state ["))
+        lines[index + 1:index + 1] = per_prompt
     for p in info["prompts"]:
         check = (
             "hash check: passed"
