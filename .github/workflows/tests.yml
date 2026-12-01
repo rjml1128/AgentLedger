@@ -9,24 +9,18 @@ on:
     # Never list agentledger/, tests/, scripts/, skills/ or .github/ here (tests/test_ci_workflow.py checks this).
     paths-ignore:
       - "*.md"
+      - "LICENSE"
       - "docs/**"
-      - "dogfooding/**"
-      - "handoffs/**"
-      - "decisions/**"
-      - "architecture/**"
-      - "archive/**"
+      - "project-history/**"
   push:
     branches: [main]
     # Documentation-only changes skip the (slow, billed) test matrix. A change that touches any other path still runs it.
     # Never list agentledger/, tests/, scripts/, skills/ or .github/ here (tests/test_ci_workflow.py checks this).
     paths-ignore:
       - "*.md"
+      - "LICENSE"
       - "docs/**"
-      - "dogfooding/**"
-      - "handoffs/**"
-      - "decisions/**"
-      - "architecture/**"
-      - "archive/**"
+      - "project-history/**"
   workflow_dispatch:
 
 permissions:

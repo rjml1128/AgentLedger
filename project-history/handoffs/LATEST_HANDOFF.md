@@ -1,7 +1,7 @@
 # AgentLedger - Latest Handoff
 
 **Date:** 2026-12-01 (evening)
-**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. All eight version 1 criteria are met (AL-VAL-002, AL-DOC-001, resume test 004 at 17/20, AL-UX-003; main 8c888a5, 156 tests). Only the owner's release decision remains (version number, tag, publishing); see `architecture/RELEASE_CHECKLIST.md`. Records: 012 to 015 in `dogfooding/`.
+**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. All eight version 1 criteria are met (AL-VAL-002, AL-DOC-001, resume test 004 at 17/20, AL-UX-003; main 8c888a5, 156 tests). Only the owner's release decision remains (version number, tag, publishing); see `project-history/architecture/RELEASE_CHECKLIST.md`. Records: 012 to 016 in `project-history/dogfooding/`. The owner decided on 2026-12-01 (AL-D011): release `1.0.0` as a tag and GitHub release, then make the repository public under MIT; history kept as is; internal records moved to `project-history/` (done in the public-preparation change). Paths in this file written before that move refer to the old locations.
 
 ## Product purpose
 

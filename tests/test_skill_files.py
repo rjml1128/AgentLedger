@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "agentledger"
 # Project-level records the skill tells the reader to open; they live outside the skill folder on purpose.
-PROJECT_FILES = {"GOVERNANCE.md", "decisions/DECISION_REGISTER.md"}
+PROJECT_FILES = {"project-history/GOVERNANCE.md", "project-history/decisions/DECISION_REGISTER.md"}
 PATH_RE = re.compile(r"`((?:procedures|templates|references)/[A-Za-z0-9_.-]+\.md)`")
 COMMAND_RE = re.compile(r"python -m agentledger ((?:task|report) [a-z]+|[a-z]+)")
 REQUIRED_TEMPLATE_WORDS = {
