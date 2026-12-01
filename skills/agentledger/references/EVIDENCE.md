@@ -25,6 +25,21 @@ Write the label next to each claim in your own summaries. Never turn a reported 
 - A snapshot taken during a merge, rebase or similar operation is not a clean baseline; the ceiling is capped.
 - Changes outside the allowed paths are scope violations. Hand-check anything the tool marks unverified.
 
+## Reading the numbers in a verify result
+
+- `corroborated`, `contradicted`, `unverifiable`: the report's claims about which files changed, compared with what the baseline and end snapshots show. Corroborated: the snapshots agree. Contradicted: they disagree. Unverifiable: the snapshots cannot say (for example the path was already modified before the task started).
+- `unreported`: paths that changed in the workspace and that the report does not mention.
+- `scope_violations`: changed paths outside the allowed paths (or inside the excluded ones). `scope_unknown`: paths whose status cannot be told. `ambiguous_preexisting`: paths that were already modified at the baseline, so their change cannot be attributed to the task.
+- `unverified_non_file_claims`: every other statement in the report (prose, "all tests pass", test counts without a run id). The tool does not check them; neither does a high ceiling.
+- `command_claims_corroborated`, `_stale_or_unknown`, `_contradicted`: report lines that cite `[run-NNNN]`, checked against that run's recorded command and exit code (see the ceiling rules above).
+- `checks_met`, `checks_failed`, `checks_stale_or_unknown`, `checks_missing`: the task's declared required checks, each judged by the latest recorded run of exactly that command.
+
+## Where the records are
+
+Under the store, each task has a folder `tasks/TASK-NNNN/` with `task.json`, `events.jsonl` (every event in order, including each dispatch entry), `prompts/`, `snapshots/`, `runs/` (`run-NNNN.json` and its `.out`), `reports/`, and `verification/` (`verification-NNNN.json` and `.md`). `task show TASK-NNNN` summarizes them.
+
+Dispatch is recorded per prompt. The "Dispatch state" line of `task show` is the latest dispatch entry only, and it can belong to a newer prompt than the one that was actually sent (for example a retry prompt marked `prepared` after an earlier prompt was `attempted`). Read `events.jsonl`, or the history, before saying what happened to each prompt.
+
 ## Verdicts
 
 - Exactly one of `accepted`, `rejected`, `needs_changes`, `unable_to_verify`.
