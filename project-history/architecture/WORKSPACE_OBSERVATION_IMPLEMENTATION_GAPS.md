@@ -3,7 +3,7 @@
 **Version:** 0.1.0-draft  
 **Status:** Proposed, pending owner approval  
 **Date:** 2026-11-25  
-**Applies to:** AgentLedger project, `C:\Users\eajii\Desktop\AgentLedger`  
+**Applies to:** AgentLedger project  
 **Implementation baseline:** Snapshot collector 0.2.0 (`agentledger/snapshot.py`, 447 lines)  
 **Test baseline:** `tests/test_snapshot.py` (292 lines, 17 tests: 16 passed, 1 skipped on Windows)
 

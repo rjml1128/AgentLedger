@@ -3,7 +3,7 @@
 **Version:** 0.1.0-draft  
 **Status:** Proposed, pending owner approval  
 **Date:** 2026-11-25  
-**Applies to:** AgentLedger project, `C:\Users\eajii\Desktop\AgentLedger`  
+**Applies to:** AgentLedger project  
 **Baseline commit:** `e849e09570f34fcdaadaff74845feb98c0db9078` (main)
 
 This matrix maps each major requirement of the Workspace Observation and Evidence Contract to its source finding, owner-approved decision (if applicable), existing implementation status, specification section, and future validation/test requirement.

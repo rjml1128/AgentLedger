@@ -3,7 +3,7 @@
 **Version:** 0.1.0-draft  
 **Status:** Proposed, pending owner approval  
 **Date:** 2026-11-25  
-**Applies to:** AgentLedger project, `C:\Users\eajii\Desktop\AgentLedger`
+**Applies to:** AgentLedger project
 
 This document records technical-lead selections already made, new recommendations, open architectural decisions, trade-offs, and consequences for the Workspace Observation and Evidence Contract.
 

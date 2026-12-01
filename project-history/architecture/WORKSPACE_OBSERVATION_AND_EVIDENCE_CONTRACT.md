@@ -3,7 +3,7 @@
 **Version:** 0.1.0-draft  
 **Status:** Proposed specification, pending owner approval  
 **Date:** 2026-11-25  
-**Applies to:** AgentLedger project, `C:\Users\eajii\Desktop\AgentLedger`  
+**Applies to:** AgentLedger project  
 **Baseline commit:** `e849e09570f34fcdaadaff74845feb98c0db9078` (main)  
 **Implementation baseline:** Snapshot collector 0.2.0 (`agentledger/snapshot.py`)
 

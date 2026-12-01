@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,13 +7,23 @@ name = "agentledger"
 dynamic = ["version"]
 description = "Durable engineering records so another AI orchestrator can continue software work."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ai", "agents", "orchestration", "git", "evidence", "audit"]
 requires-python = ">=3.10"
 dependencies = []
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
     "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Version Control :: Git",
 ]
+
+[project.urls]
+Homepage = "https://github.com/rjml1128/AgentLedger"
+Issues = "https://github.com/rjml1128/AgentLedger/issues"
+Changelog = "https://github.com/rjml1128/AgentLedger/blob/main/CHANGELOG.md"
 
 [project.scripts]
 agentledger = "agentledger.cli:main"

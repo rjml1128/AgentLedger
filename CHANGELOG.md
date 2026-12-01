@@ -1,6 +1,6 @@
 # Changelog
 
-Not yet released. This is the draft for the first release (version 1, defined in `architecture/V1_DEFINITION_PROPOSAL.md`, AL-D010). All eight criteria are met as of 2026-12-01. The package version in `agentledger/snapshot.py` is still `0.2.0`; changing it, tagging and publishing are the owner's release decision (see `architecture/RELEASE_CHECKLIST.md`).
+Not yet released. This is the draft for the first release (version 1, defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`, AL-D010). All eight criteria are met as of 2026-12-01. The package version in `agentledger/snapshot.py` is still `0.2.0`; changing it, tagging and publishing are the owner's release decision (see `project-history/architecture/RELEASE_CHECKLIST.md`).
 
 ## Included in the release candidate
 
@@ -15,7 +15,7 @@ Not yet released. This is the draft for the first release (version 1, defined in
 
 ## Known limits
 
-See "What AgentLedger does not prove" in `README.md`. In short: command evidence is not tamper-proof and does not prove test adequacy; verification is mechanical and most non-file claims stay unverified; not a secret scanner; no sync; Python 3.14 and later, Git 2.22 to 2.25 and very large Windows repositories are not tested.
+See `docs/LIMITS.md`. In short: command evidence is not tamper-proof and does not prove test adequacy; verification is mechanical and most non-file claims stay unverified; not a secret scanner; no sync; Python 3.14 and later, Git 2.22 to 2.25 and very large Windows repositories are not tested.
 
 ## Owner decisions still open
 

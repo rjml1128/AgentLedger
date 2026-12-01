@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "tests.yml"
-EXPECTED_IGNORED = ["*.md", "docs/**", "dogfooding/**", "handoffs/**", "decisions/**", "architecture/**", "archive/**"]
+EXPECTED_IGNORED = ["*.md", "LICENSE", "docs/**", "project-history/**"]
 CODE_PATHS = ["agentledger", "tests", "scripts", "skills", ".github"]
 
 
