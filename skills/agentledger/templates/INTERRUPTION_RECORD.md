@@ -1,11 +1,11 @@
 # Interruption record
 
-Write this when work stops before a report exists, and read it before continuing. Append a new one instead of editing an old one.
+Write this when work stops before a report exists, or when a retry is pending after a report that failed, was contradicted by the records, or left work unfinished, and read it before continuing. Append a new one instead of editing an old one.
 
 - Task id and title:
 - Interrupted at (date and time) and why, if known:
 - Who or what was interrupted (executor, orchestrator, tool):
-- Prompt that was sent (ledger prompt number and its SHA-256):
+- Prompts sent and prepared (each ledger prompt number, its SHA-256 and its own dispatch entry):
 - Dispatch state and its evidence:
 - Last recorded run (id, command, exit code) and whether the workspace changed since:
 - Work present in the workspace [observed]:
