@@ -101,3 +101,35 @@ jobs:
 
       - name: Smoke-test the installed package
         run: python scripts/package_smoke.py
+
+  old-git:
+    # AL-VAL-001: the oldest Git the project claims to support, built from a pinned source commit (Ubuntu 20.04 ships it).
+    name: old Git 2.25.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Build Git 2.25.1 from source
+        # -std=gnu99: new compilers default to C23, where thread_local is a keyword and Git 2.25.1 uses it as a struct name.
+        run: |
+          git clone --quiet --depth 1 --branch v2.25.1 https://github.com/git/git.git "$RUNNER_TEMP/git-src"
+          test "$(git -C "$RUNNER_TEMP/git-src" rev-parse HEAD)" = c522f061d551c9bb8684a7c3859b2ece4499b56b
+          make -C "$RUNNER_TEMP/git-src" -j4 NO_GETTEXT=1 NO_TCLTK=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 NO_OPENSSL=1 CFLAGS="-g -O2 -std=gnu99" prefix="$HOME/git-old" install
+          echo "$HOME/git-old/bin" >> "$GITHUB_PATH"
+
+      - name: Check that the old Git is the one in use
+        run: |
+          git --version
+          test "$(git --version)" = "git version 2.25.1"
+
+      - name: Tests with the old Git
+        run: python scripts/run_tests.py

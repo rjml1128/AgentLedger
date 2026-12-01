@@ -27,7 +27,7 @@ This installs the `agentledger` command (no dependencies, Python 3.10+ and Git r
 
 ## Quick start
 
-Requires Python 3.10+ and Git. CI (`.github/workflows/tests.yml`) runs the suite on Linux with Python 3.10 and 3.13, Windows and macOS with Python 3.13, all with Git 2.56; all four passed on 2026-11-28. Windows also passed a store round trip in an executor run (AL-VAL-001, reported rather than observed by the technical lead). Older Git releases have not been validated, and CI does not cover the default store location on Windows or a cross-platform store round trip.
+Requires Python 3.10+ and Git. CI (`.github/workflows/tests.yml`) runs the suite on Linux with Python 3.10 and 3.13, Windows and macOS with Python 3.13, all with Git 2.56; all four passed on 2026-11-28. Windows also passed a store round trip in an executor run (AL-VAL-001, reported rather than observed by the technical lead). The oldest Git tested is 2.25.1 (CI builds it from a pinned source commit, AL-GIT-001); the code needs `git branch --show-current` (Git 2.22), so anything older cannot work, and releases between 2.22 and 2.25 are untested. On Git before 2.36 (no `worktree list -z`), a linked-worktree path that contains a newline is rejoined from several lines by a heuristic. CI does not cover the default store location on Windows or a cross-platform store round trip.
 
 ```bash
 python -m unittest discover -s tests -v

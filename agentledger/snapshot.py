@@ -290,17 +290,37 @@ def _operation_state(worktree_path: str, unmerged_count: int | None) -> dict[str
     return {"state": state, "operations": operations, "unmerged_path_count": unmerged_count}
 
 
+def _worktree_output(repo_root: str) -> tuple[bytes, bytes, bool]:
+    """Return (output, token separator, newline_form) of `git worktree list --porcelain`.
+
+    `-z` exists from Git 2.36. Older Git rejects it (exit 129), so fall back to the newline form. That form never
+    quotes paths, so a path that contains a newline is printed as several lines; see _worktree_records.
+    """
+    result = git(["worktree", "list", "--porcelain", "-z"], repo_root, check=False)
+    if result.returncode == 0:
+        return result.stdout, b"\0", False
+    return git(["worktree", "list", "--porcelain"], repo_root).stdout, b"\n", True
+
+
+_WORKTREE_KEYS = {b"worktree", b"HEAD", b"branch", b"locked", b"detached", b"bare", b"prunable"}
+
+
 def _worktree_records(repo_root: str) -> list[dict[str, Any]]:
-    result = git(["worktree", "list", "--porcelain", "-z"], repo_root)
+    output, separator_byte, newline_form = _worktree_output(repo_root)
     entries: list[dict[str, Any]] = []
     current: dict[str, Any] = {}
-    for token in result.stdout.split(b"\0"):
+    for token in output.split(separator_byte):
         if not token:
             if current:
                 entries.append(current)
                 current = {}
             continue
         key, separator, value = token.partition(b" ")
+        if newline_form and key not in _WORKTREE_KEYS and "_path" in current:
+            # Old Git: a path containing a newline continues on the next line. A continuation line that itself starts
+            # with one of the keywords above (for example "HEAD ") is misread; that case is not handled.
+            current["_path"] += "\n" + _decode(token)
+            continue
         if key == b"worktree":
             current["_path"] = _decode(value)
         elif key == b"HEAD":

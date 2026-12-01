@@ -38,7 +38,8 @@ def commit_file(repo: Path, name: str, text: str, message: str) -> None:
 
 def new_repo(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    run_git(["init", "-b", "main"], root)
+    run_git(["init"], root)
+    run_git(["symbolic-ref", "HEAD", "refs/heads/" + "main"], root)
     commit_file(root, "f.txt", "base\n", "base")
     return root
 
