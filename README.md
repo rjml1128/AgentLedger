@@ -35,6 +35,8 @@ python -m pip install .
 agentledger --version
 ```
 
+For the setup the project recommends (Claude Desktop as orchestrator with the GitHub connector; Codex and Antigravity as executors with full local access), see [docs/RECOMMENDED_SETUP.md](docs/RECOMMENDED_SETUP.md).
+
 `python -m agentledger` works from a checkout without installing. To use the skill, copy the `skills/agentledger/` folder to where your AI tool reads skills.
 
 ## A five-minute tour
