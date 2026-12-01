@@ -1,6 +1,6 @@
 # Release checklist for version 1
 
-Status: updated 2026-12-01 after the owner's decisions (AL-D011). Nothing below the "Decided" list has been done yet.
+Status: updated 2026-12-01 after the owner's decisions (AL-D011). Steps 1 to 4 were done on 2026-12-01 (PR #42, AL-REL-001 as PR #44, fresh install check passed, tag `v1.0.0` on 07e3973). Steps 5 to 8 remain.
 
 ## Decided by the owner (2026-12-01)
 
