@@ -1,7 +1,7 @@
 # AgentLedger - Latest Handoff
 
-**Date:** 2026-12-01
-**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. AL-VAL-002 (store location, Python 3.10 on Windows and macOS; PR #36) and AL-DOC-001 (README limits section, `CHANGELOG.md`) are done or in review. Remaining for version 1: resume test 004 on the skill alone, then the owner's release decision (version number, tag, publishing). See `dogfooding/RECORD_012_SKILL_PACKAGING_OLD_GIT.md` and `dogfooding/RECORD_013_STORE_LOCATION_AND_DOCS.md`.
+**Date:** 2026-12-01 (evening)
+**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. All eight version 1 criteria are met (AL-VAL-002, AL-DOC-001, resume test 004 at 17/20, AL-UX-003; main 8c888a5, 156 tests). Only the owner's release decision remains (version number, tag, publishing); see `architecture/RELEASE_CHECKLIST.md`. Records: 012 to 015 in `dogfooding/`.
 
 ## Product purpose
 
