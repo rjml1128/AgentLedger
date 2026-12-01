@@ -45,7 +45,7 @@ class CiWorkflowTests(unittest.TestCase):
         parts = self.text.split("\n  old-git:\n", 1)
         self.assertEqual(len(parts), 2, "no old-git job in the workflow")
         job = parts[1]
-        for needle in ("--branch v2.25.1", "c522f061d551c9bb8684a7c3859b2ece4499b56b", "$GITHUB_PATH",
+        for needle in ("--branch v2.25.1", "c522f061d551c9bb8684a7c3859b2ece4499b56b", "$GITHUB_PATH", "-std=gnu99",
                        'test "$(git --version)" = "git version 2.25.1"', "python scripts/run_tests.py"):
             self.assertIn(needle, job)
 
