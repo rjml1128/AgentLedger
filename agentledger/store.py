@@ -592,6 +592,21 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
 
     dispatch_events = [e for e in events if e.get("type") == "dispatch_recorded"]
     current_dispatch = dispatch_events[-1]["data"]["state"] if dispatch_events else "not_recorded"
+    # The latest dispatch state of each prompt: the headline above only shows the newest entry, which can belong to a retry prompt.
+    latest_by_prompt: dict[Any, dict[str, Any]] = {}
+    for e in dispatch_events:
+        d = e["data"]
+        latest_by_prompt[d.get("prompt_number")] = {
+            "prompt_number": d.get("prompt_number"),
+            "state": d["state"],
+            "executor": d.get("executor"),
+            "note": d.get("note"),
+            "seq": e["seq"],
+        }
+    dispatch_by_prompt = sorted(
+        latest_by_prompt.values(),
+        key=lambda item: (item["prompt_number"] is None, item["prompt_number"] or 0),
+    )
 
     prompts = [
         {
@@ -692,6 +707,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
             "current_state": current_dispatch,
             "history_count": len(dispatch_events),
             "provenance": "reported" if dispatch_events else "unknown",
+            "by_prompt": dispatch_by_prompt,
         },
         "prompts": prompts,
         "snapshots": snapshots,
