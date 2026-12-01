@@ -49,6 +49,12 @@ class CiWorkflowTests(unittest.TestCase):
                        'test "$(git --version)" = "git version 2.25.1"', "python scripts/run_tests.py"):
             self.assertIn(needle, job)
 
+    def test_the_oldest_supported_python_runs_on_every_operating_system(self) -> None:
+        job = self.text.split("\n  test:\n", 1)[1].split("\n  package:\n", 1)[0]
+        for operating_system in ("ubuntu-latest", "windows-latest", "macos-latest"):
+            self.assertRegex(job, rf'- os: {operating_system}\n            python: "3.10"')
+            self.assertRegex(job, rf'- os: {operating_system}\n            python: "3.13"')
+
     def test_the_test_matrix_is_unchanged(self) -> None:
         for needle in ("ubuntu-latest", "windows-latest", "macos-latest", 'python: "3.10"', "python scripts/run_tests.py"):
             self.assertIn(needle, self.text)
