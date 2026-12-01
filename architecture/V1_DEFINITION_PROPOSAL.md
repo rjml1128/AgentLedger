@@ -11,8 +11,8 @@ A person with a Git repository and any AI orchestrator can (1) record what was a
 | # | Criterion | State on 2026-12-01 |
 |---|---|---|
 | 1 | The core commands work and are tested on Linux, Windows and macOS in CI: `task new/prompt/dispatch/show/list/verdict`, `snapshot`, `run`, `report import`, `verify`, `export` | Met. CI green on 3 operating systems, Python 3.10 and 3.13 |
-| 2 | A new orchestrator on a different model can resume from the records, shown by resume tests that pass | Met so far: three tests passed (22/24, 22/26, 16/20). The last was only just a pass |
-| 3 | The skill is self-contained: an AI given only the skill folder knows how to install and run the tool, how to resume, delegate and verify, and has the missing templates (state card, interruption and retry record) | Met (AL-SKILL-001, PR #31). Not yet confirmed by a resume test on the skill alone (resume test 004) |
+| 2 | A new orchestrator on a different model can resume from the records, shown by resume tests that pass | Met: four resume tests passed (22/24, 22/26, 16/20, 17/20). Test 004 used the skill folder alone (Record 014) |
+| 3 | The skill is self-contained: an AI given only the skill folder knows how to install and run the tool, how to resume, delegate and verify, and has the missing templates (state card, interruption and retry record) | Met (AL-SKILL-001, PR #31; confirmed by resume test 004, which found and fixed gaps in PR #38, #39, #40) |
 | 4 | Installable by a stranger in one documented step, with a version number | Met except the release itself (AL-PKG-001, PR #32): `pyproject.toml`, version 0.2.0, `--version`, install smoke test on 3 operating systems. No tag, no changelog yet |
 | 5 | A newcomer can tell whether recorded evidence is stale without a report | Met (AL-UX-002, `task show --workspace`; it over-reports after a commit, stated in the QUICKSTART) |
 | 6 | Known limits are stated in one place and in the README: command evidence is not tamper-proof and does not prove test adequacy; not validated on older Git, macOS store round trip, default store location on Windows | Met once this documentation change is merged: README section "What AgentLedger does not prove" (AL-DOC-001) |
@@ -28,7 +28,7 @@ Out of scope for version 1: automatic sync, secret scanning, a hosted service, a
 3. **AL-PKG-001** Done (PR #32). Packaging: a `pyproject.toml` with no dependencies, a version number, `python -m agentledger --version`, install instructions, and a CI job that installs the built package on 3 operating systems. (Criterion 4)
 4. **AL-VAL-001** Done (AL-GIT-001, PR #33; AL-VAL-002, PR #36). Validate the gaps: oldest supported Git (decide the floor and test it in CI), Python 3.10 on Windows and macOS, a store round trip on macOS, the default store location on Windows. (Criteria 6, 7)
 5. **AL-DOC-001** Done with this change (README, CHANGELOG.md). README "what this does not prove" section, release notes and changelog, and a statement of the owner decisions still open. (Criterion 6)
-6. **Resume test 004** on a strong model, with the self-contained skill only (no repository docs). It must pass. (Criteria 2, 3)
+6. **Resume test 004** Done: 17/20 (Record 014). On a strong model, with the self-contained skill only (no repository docs). It must pass. (Criteria 2, 3)
 7. **Release**: tag version 1 once criteria 1 to 8 hold, recorded as an owner decision.
 
 Rough size: tasks 2 to 5 are one executor task each, with the validation task possibly needing two.
