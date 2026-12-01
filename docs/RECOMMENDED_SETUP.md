@@ -8,11 +8,11 @@ AgentLedger works with any AI tool that can run shell commands. This page descri
 - **Executors: Codex and Antigravity**, each with full access to the local repository, the file system and the Git terminal. They carry out one prompt at a time: they apply the files, run the tests, record their runs and write a report.
 - **Owner: you.** You merge pull requests and run the ledger commands that record decisions and verdicts. The orchestrator gives you the exact commands.
 
-Codex and Antigravity are preferred over smaller agents such as Cline or OpenCode: they follow long, exact prompts more reliably and can run Git and the test suite without the workarounds weaker setups needed.
+Codex and Antigravity are preferred over other agents such as OpenCode: they follow long, exact prompts reliably and can run Git and the test suite with full access.
 
 ## What has been exercised
 
-AgentLedger was built with this method. Claude was the orchestrator; Codex and Cline were the executors (see [project-history/](../project-history/README.md)). **Antigravity has not yet been used on this project**, so treat it as recommended, not proven. Nothing in the tool depends on which executor you use.
+AgentLedger was built with this method. Claude was the orchestrator; the executors were **Codex** and **Antigravity**. In the ledger and the project history, Antigravity work is labeled **`cline`**, because the Cline extension runs inside the Antigravity IDE and that name was used for the executor. So "cline" in the records means work done in Antigravity, not a separate tool. Nothing in the tool depends on which executor you use. See [project-history/](../project-history/README.md).
 
 ## Setup steps
 

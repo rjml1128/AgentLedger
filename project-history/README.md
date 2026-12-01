@@ -18,3 +18,7 @@ Two things to know when reading them:
 - **Names.** "Owner" is the person who decides and merges; "technical lead" is the orchestrating AI; "executor" is the coding agent that carries out a prompt (Cline, Codex and OpenCode appear). Some records mention the owner's local folders and tools; they are kept as written.
 
 They are history, not documentation: statements in older records may have been superseded by later ones. The README and `docs/` describe the current tool.
+
+## Executor labels
+
+Records and ledger entries that name the executor `cline` refer to work done in the Antigravity IDE, where the Cline extension runs; the label was kept for continuity. Work labeled `codex` was done in Codex.
