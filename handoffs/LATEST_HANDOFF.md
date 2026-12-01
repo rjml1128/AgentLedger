@@ -1,7 +1,7 @@
 # AgentLedger - Latest Handoff
 
 **Date:** 2026-12-01
-**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. Remaining for version 1: store location and round-trip validation on Windows and macOS with Python 3.10 (AL-VAL), README limits, release notes and changelog (AL-DOC-001), resume test 004 on the skill alone, then the owner's release decision. See `dogfooding/RECORD_012_SKILL_PACKAGING_OLD_GIT.md`.
+**Phase:** Version 1 is defined (AL-D010, `architecture/V1_DEFINITION_PROPOSAL.md`) and mostly built: self-contained skill (AL-SKILL-001), packaging with a version number (AL-PKG-001), older Git support (AL-GIT-001) and `task show --workspace` (AL-UX-002) are merged; main is e267a9a, 148 tests. AL-VAL-002 (store location, Python 3.10 on Windows and macOS; PR #36) and AL-DOC-001 (README limits section, `CHANGELOG.md`) are done or in review. Remaining for version 1: resume test 004 on the skill alone, then the owner's release decision (version number, tag, publishing). See `dogfooding/RECORD_012_SKILL_PACKAGING_OLD_GIT.md` and `dogfooding/RECORD_013_STORE_LOCATION_AND_DOCS.md`.
 
 ## Product purpose
 
@@ -48,7 +48,7 @@ The previous handoff, README and dogfooding status described a collector-only st
 - Operation-in-progress detection reads state files only and is not tested on older Git (CI covers macOS and Linux and Windows with Git 2.56 only). `verify` checks only the current worktree's state, not the other worktrees'.
 - Snapshots, prompts, reports and exports can contain sensitive paths, branch names and content hashes. Nothing is scanned for secrets.
 - The skill is self-contained as of AL-SKILL-001, but no resume test has used it alone yet (resume test 004).
-- Git floor: tested on 2.25.1 (CI job `old Git 2.25.1` builds it from source and needs `-std=gnu99` on current runners), 2.34.1 and 2.43 locally, 2.56 in CI. Code floor 2.22 (`branch --show-current`); older Git gives an unfriendly error. Untested: Python 3.10 on Windows and macOS, the default store location on Windows, a store round trip on macOS.
+- Git floor: tested on 2.25.1 (CI job `old Git 2.25.1` builds it from source and needs `-std=gnu99` on current runners), 2.34.1 and 2.43 locally, 2.56 in CI. Code floor 2.22 (`branch --show-current`); older Git gives an unfriendly error. Python 3.10 and 3.13 run on Linux, Windows and macOS in CI, and the default store location and round trip are tested on all three. Untested: Python 3.14 and later, Git 2.22 to 2.25, very large Windows repositories.
 - Report parsing in `verify.py` is heuristic (headings and `created:`/`modified:` lines); an executor that formats differently yields `unable_to_verify`, which is safe but unhelpful.
 - No real cross-model handoff has been performed, so the core claim of the product is untested.
 
