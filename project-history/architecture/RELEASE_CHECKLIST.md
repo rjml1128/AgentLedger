@@ -1,6 +1,6 @@
 # Release checklist for version 1
 
-Status: updated 2026-12-01 after the owner's decisions (AL-D011). Steps 1 to 4 were done on 2026-12-01 (PR #42, AL-REL-001 as PR #44, fresh install check passed, tag `v1.0.0` on 07e3973). Steps 5 to 8 remain.
+Status: updated 2026-12-01 after the owner's decisions (AL-D011). Steps 1 to 4 were done on 2026-12-01 (PR #42, AL-REL-001 as PR #44, fresh install check passed, tag `v1.0.0` on 07e3973). Steps 5 to 8 were done on 2026-12-01 and 2026-12-02 (release page, branch cleanup, settings, public visibility, ruleset, private vulnerability reporting). The release is complete.
 
 ## Decided by the owner (2026-12-01)
 
