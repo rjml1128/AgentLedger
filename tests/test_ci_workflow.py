@@ -1,4 +1,4 @@
-"""AL-CI-002: the CI workflow skips documentation-only changes and nothing else."""
+"""AL-CI-002 (changed 2026-12-02): the CI workflow has no path filters, because main requires its checks."""
 from __future__ import annotations
 
 import re
@@ -6,8 +6,6 @@ import unittest
 from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "tests.yml"
-EXPECTED_IGNORED = ["*.md", "LICENSE", "docs/**", "project-history/**"]
-CODE_PATHS = ["agentledger", "tests", "scripts", "skills", ".github"]
 
 
 def trigger_block(text: str, trigger: str) -> str:
@@ -16,25 +14,16 @@ def trigger_block(text: str, trigger: str) -> str:
     return match.group(1)
 
 
-def ignored_paths(block: str) -> list[str]:
-    match = re.search(r"^    paths-ignore:\n((?:      - .*\n)+)", block, re.MULTILINE)
-    return [line.strip()[2:].strip('"') for line in match.group(1).splitlines()] if match else []
-
-
 class CiWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    def test_pull_request_and_push_ignore_exactly_the_documentation_paths(self) -> None:
+    def test_no_trigger_filters_by_path(self) -> None:
+        # The ruleset on main requires these checks; a path filter would leave a documentation-only pull request unmergeable.
         for trigger in ("pull_request", "push"):
-            self.assertEqual(ignored_paths(trigger_block(self.text, trigger)), EXPECTED_IGNORED, trigger)
-
-    def test_no_code_path_is_ever_ignored(self) -> None:
-        for trigger in ("pull_request", "push"):
-            for pattern in ignored_paths(trigger_block(self.text, trigger)):
-                for code in CODE_PATHS:
-                    self.assertFalse(pattern.startswith(code), f"{trigger} ignores {pattern}")
-                self.assertNotIn(pattern, ("**", "*", "*.py", "**.py", "*.yml", "**/*.yml"))
+            block = trigger_block(self.text, trigger)
+            self.assertNotIn("paths-ignore", block, trigger)
+            self.assertNotRegex(block, r"(?m)^    paths:", trigger)
 
     def test_the_manual_trigger_and_the_branch_filters_remain(self) -> None:
         self.assertRegex(self.text, r"(?m)^  workflow_dispatch:\n")

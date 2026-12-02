@@ -13,7 +13,7 @@ First release, 2026-12-01. Version 1 is defined in `project-history/architecture
 - `task show --workspace`: shows whether each recorded run is still current (`unchanged`, `CHANGED`, `unknown`). `task show` also lists the dispatch state of each prompt, so a retry prompt does not hide an earlier one.
 - A self-contained skill with references and templates (state card, interruption record).
 - Installable package with the `agentledger` command and `--version`, no dependencies.
-- Git before 2.36 is supported (tested from 2.25.1); CI runs Linux, Windows and macOS on Python 3.10 and 3.13 and builds Git 2.25.1 for an extra job; documentation-only changes skip CI.
+- Git before 2.36 is supported (tested from 2.25.1); CI runs Linux, Windows and macOS on Python 3.10 and 3.13 and builds Git 2.25.1 for an extra job.
 
 ### Known limits
 
