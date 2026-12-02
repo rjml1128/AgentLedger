@@ -1,7 +1,7 @@
 # AgentLedger - Latest Handoff
 
 **Date:** 2026-12-01 (evening)
-**Phase:** Version 1.0.0 is released as a Git tag (`v1.0.0` on merge commit 07e3973, PR #44, 156 tests, CI green on all 10 jobs, tagged 2026-12-01 20:08 Asia/Shanghai). All eight version 1 criteria (AL-D010) were met first (resume test 004 at 17/20). The GitHub release page, the GitHub settings in `project-history/architecture/RELEASE_CHECKLIST.md` step 6 and the switch to public visibility (all the owner's) are the remaining steps; update this line when they are done. Records: 012 to 016 in `project-history/dogfooding/`. Internal records were moved to `project-history/` (AL-D011); paths in older text below may refer to the old locations. The next work is a field trial on an existing repository (prompt written 2026-12-01) whose findings become version 1.0.x tasks.
+**Phase:** Version 1.0.0 is released and the repository is public (tag `v1.0.0` on merge commit 07e3973, GitHub release published 2026-12-01; public 2026-12-02 under MIT). Main is protected by a ruleset (pull request and the 10 CI checks required). Private vulnerability reporting is on. All eight version 1 criteria (AL-D010) were met first. The next work is a field trial on an existing repository (prompt written 2026-12-01); its findings become 1.0.x tasks. Loose ends that do not block anything: the Node 20 deprecation warning on pinned GitHub Actions, a friendlier error for Git older than 2.22, DEC-09 and DEC-10 (open). Records: 012 to 016 in `project-history/dogfooding/`. Internal records live in `project-history/` (AL-D011); paths in older text below may refer to the old locations.
 
 ## Product purpose
 
