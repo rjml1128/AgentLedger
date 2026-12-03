@@ -522,6 +522,11 @@ def record_dispatch(
         raise StoreError(f"invalid dispatch state {state!r}; expected one of {VALID_DISPATCH_STATES}")
     ensure_store(store_dir)
     tdir = _task_dir(store_dir, task_id)
+    if prompt_number is not None and not (tdir / "prompts" / f"prompt-{prompt_number:04d}.md").is_file():
+        raise StoreError(
+            f"prompt {prompt_number} is not recorded for {task_id}; record it with `task prompt` first "
+            "(or leave out --prompt)"
+        )
     data: dict[str, Any] = {"state": state}
     if prompt_number is not None:
         data["prompt_number"] = prompt_number
@@ -694,6 +699,19 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         unknowns.append("verification: not_recorded (unknown)")
     if latest_verdict is None:
         unknowns.append("verdict: unknown (not recorded)")
+    if latest_verification is not None:
+        counts = latest_verification["counts"]
+        vid = latest_verification["verification_id"]
+        for key, text in (
+            ("unverified_non_file_claims", "non-file claim(s) in the report are unverified (no captured evidence)"),
+            ("command_claims_unrecorded", "command or test claim(s) cite no recorded run"),
+            ("checks_failed", "required check(s) failed"),
+            ("checks_missing", "required check(s) have no recorded run"),
+            ("checks_stale_or_unknown", "required check(s) are stale or of unknown freshness"),
+        ):
+            n = counts.get(key, 0)
+            if isinstance(n, int) and n > 0:
+                unknowns.append(f"{vid}: {n} {text}")
 
     return {
         "task_id": task_record["task_id"],
