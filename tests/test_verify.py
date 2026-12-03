@@ -184,7 +184,9 @@ class VerifyAndVerdictTests(unittest.TestCase):
             self.assertEqual(git(["status", "--porcelain=v2"], repo), before_status)
 
             data = json.loads(res.stdout.decode("utf-8"))
-            self.assertEqual(data["mechanical_ceiling"], "no_mechanical_objections")
+            # AL-FIX-002: the two command or test claims cite no recorded run, so the ceiling stays below the top one.
+            self.assertEqual(data["mechanical_ceiling"], "no_objections_with_unknowns")
+            self.assertEqual(data["counts"]["command_claims_unrecorded"], 2)
             self.assertEqual(data["counts"]["corroborated"], 2)
             self.assertEqual(data["counts"]["contradicted"], 0)
             self.assertTrue(all(c["status"] == "unverified: no captured evidence" for c in data["unverified_claims"]))

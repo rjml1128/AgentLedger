@@ -34,8 +34,8 @@ class VerifyCommandClaimTests(unittest.TestCase):
     def write_b(self, text: str = "b = 1\n") -> None:
         (self.repo / "allowed_dir" / "b.py").write_text(text, encoding="utf-8")
 
-    def finish(self, test_lines: list[str], *, no_hash: bool = False) -> dict[str, Any]:
-        report = "## Files changed\n- created: allowed_dir/b.py\n## Tests\n" + "".join(f"- {line}\n" for line in test_lines)
+    def finish(self, test_lines: list[str], *, no_hash: bool = False, extra: str = "") -> dict[str, Any]:
+        report = "## Files changed\n- created: allowed_dir/b.py\n## Tests\n" + "".join(f"- {line}\n" for line in test_lines) + extra
         rep_file = self.store.parent / "report.md"
         rep_file.write_text(report, encoding="utf-8")
         base = ["--repo", str(self.repo), "--store", str(self.store)]
@@ -124,7 +124,23 @@ class VerifyCommandClaimTests(unittest.TestCase):
         self.assertEqual(len(data["command_claim_evaluations"]), 1)
         self.assertEqual([c["claim"] for c in data["unverified_claims"]], ["- echo hi => exit 0"])
         self.assertEqual(data["unverified_claims"][0]["status"], "unverified: no captured evidence")
+        self.assertEqual(data["mechanical_ceiling"], "no_objections_with_unknowns")
+        self.assertEqual(data["counts"]["command_claims_unrecorded"], 1)
+
+    def test_invented_test_claims_without_a_run_id_cap_the_ceiling(self) -> None:
+        # AL-FIX-002: a task without required checks and a report that only claims passing tests used to reach the top ceiling.
+        self.write_b()
+        data = self.finish(["cargo test --workspace => exit 0", "All 212 tests passed."])
+        self.assertEqual(data["mechanical_ceiling"], "no_objections_with_unknowns")
+        self.assertEqual(data["counts"]["command_claims_unrecorded"], 2)
+        self.assertTrue(any("cite no recorded run" in reason for reason in data["reasons"]))
+
+    def test_none_under_tests_and_claims_in_other_sections_do_not_cap_the_ceiling(self) -> None:
+        self.write_b()
+        data = self.finish(["None"], extra="## Not verified / not done\n- CI on other operating systems was not run locally.\n")
         self.assertEqual(data["mechanical_ceiling"], "no_mechanical_objections")
+        self.assertEqual(data["counts"]["command_claims_unrecorded"], 0)
+        self.assertGreaterEqual(data["counts"]["unverified_non_file_claims"], 1)
 
     def test_quotes_around_an_argument_do_not_matter(self) -> None:
         argv = [sys.executable, "-c", "pass # two words"]
