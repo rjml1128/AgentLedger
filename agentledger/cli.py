@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
                     reviewer=args.reviewer,
                     note=args.note,
                     verification_number=args.verification,
-                    actor=args.actor,
+                    actor=args.actor if args.actor not in (None, "unknown") else args.reviewer,
                 )
                 if args.json:
                     _print_json(res)

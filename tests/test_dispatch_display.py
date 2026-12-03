@@ -12,9 +12,14 @@ from tests.test_store import run_cli
 from tests.test_verify import init_repo
 
 
-def make_task(repo: Path) -> None:
+def make_task(repo: Path, prompts: int = 2) -> None:
     result = run_cli(["task", "new", "--repo", str(repo), "--title", "t", "--objective", "o"])
     assert result.returncode == 0, result.stderr.decode(errors="replace")
+    for number in range(1, prompts + 1):  # AL-FIX-003: dispatch refuses a prompt number that is not recorded
+        prompt_file = repo.parent / f"prompt-{number}.md"
+        prompt_file.write_text(f"prompt {number}\n", encoding="utf-8")
+        recorded = run_cli(["task", "prompt", "TASK-0001", "--repo", str(repo), "--file", str(prompt_file)])
+        assert recorded.returncode == 0, recorded.stderr.decode(errors="replace")
 
 
 def dispatch(repo: Path, state: str, *extra: str) -> None:
