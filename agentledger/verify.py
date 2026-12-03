@@ -279,14 +279,25 @@ def _claim_text_without_run_ids(claim: str) -> str:
     return " ".join(text.split())
 
 
+def _without_quotes(text: str) -> str:
+    """Drop quote characters and squeeze spaces: a report may quote an argument the way a shell user types it."""
+    return " ".join(text.replace('"', "").replace("'", "").split())
+
+
 def _claim_tail_after_command(claim_text: str, argv: list[str]) -> str | None:
-    """Return the claim text after the recorded command, or None if the claim does not start with it."""
-    folded = claim_text.casefold()
+    """Return the claim text after the recorded command, or None if the claim does not start with it.
+
+    Quote characters are ignored on both sides, because the recorded argv holds the arguments without the quotes
+    that a shell user types around them (AL-FIX-001).
+    """
+    unquoted = _without_quotes(claim_text)
+    folded = unquoted.casefold()
     for variant in _command_variants(argv):
+        variant = _without_quotes(variant)
         if folded == variant:
             return ""
         if folded.startswith(variant) and folded[len(variant)] in _COMMAND_BOUNDARY:
-            return claim_text[len(variant):]
+            return unquoted[len(variant):]
     return None
 
 
@@ -327,7 +338,8 @@ def _evaluate_command_claims(
             if tail is None:
                 entry.update(
                     status="contradicted",
-                    detail="the claim does not start with the command the cited run recorded: " + " ".join(argv),
+                    detail="the claim does not start with the command the cited run recorded: " + " ".join(argv)
+                    + " (start the line with the command exactly as it was run, quotes aside, and cite one command per line)",
                 )
                 results.append(entry)
                 continue

@@ -126,6 +126,33 @@ class VerifyCommandClaimTests(unittest.TestCase):
         self.assertEqual(data["unverified_claims"][0]["status"], "unverified: no captured evidence")
         self.assertEqual(data["mechanical_ceiling"], "no_mechanical_objections")
 
+    def test_quotes_around_an_argument_do_not_matter(self) -> None:
+        argv = [sys.executable, "-c", "pass # two words"]
+        self.write_b()
+        self.assertEqual(self.make_run(argv), 0)
+        data = self.finish([f'{sys.executable} -c "pass # two words" => exit 0 [run-0001]'])
+        self.assertEqual([e["status"] for e in data["command_claim_evaluations"]], ["corroborated"])
+        self.assertEqual(data["counts"]["command_claims_contradicted"], 0)
+        self.assertEqual(data["mechanical_ceiling"], "no_mechanical_objections")
+
+    def test_single_quotes_and_a_quoted_command_with_a_wrong_exit_code_are_still_checked(self) -> None:
+        argv = [sys.executable, "-c", "pass # two words"]
+        self.write_b()
+        self.assertEqual(self.make_run(argv), 0)
+        data = self.finish([f"{sys.executable} -c 'pass # two words' => exit 1 [run-0001]"])
+        self.assertEqual(data["command_claim_evaluations"][0]["status"], "contradicted")
+        self.assertIn("claim says exit 1", data["command_claim_evaluations"][0]["detail"])
+
+    def test_a_different_argument_is_still_contradicted_and_the_message_says_how_to_fix_the_line(self) -> None:
+        argv = [sys.executable, "-c", "pass # two words"]
+        self.write_b()
+        self.assertEqual(self.make_run(argv), 0)
+        data = self.finish([f'{sys.executable} -c "pass # other words" => exit 0 [run-0001]'])
+        evaluation = data["command_claim_evaluations"][0]
+        self.assertEqual(evaluation["status"], "contradicted")
+        self.assertIn("does not start with the command", evaluation["detail"])
+        self.assertIn("one command per line", evaluation["detail"])
+
     def test_one_line_may_cite_several_runs(self) -> None:
         self.write_b()
         self.assertEqual(self.make_run(PASS_ARGV), 0)
