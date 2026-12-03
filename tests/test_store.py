@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from agentledger.cli import main as cli_main
 from agentledger.store import EXPORT_NOTICE, SENSITIVE_DATA_NOTICE
@@ -21,9 +22,13 @@ GIT = shutil.which("git")
 
 
 def git(args: list[str], cwd: Path) -> bytes:
+    # AL-TEST-001: ignore the caller's GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n. Some agent shells define
+    # them (a blank or missing value makes Git stop with "missing config value"), and they are not part of what is tested.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
     result = subprocess.run(
         ["git", *args],
         cwd=cwd,
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
@@ -108,6 +113,17 @@ def run_cli(
 
 @unittest.skipUnless(GIT, "Git is required")
 class TaskStoreTests(unittest.TestCase):
+    def test_the_git_helper_does_not_pass_on_the_callers_git_config_variables(self):
+        # Newer Git versions stop with "missing config value" when a KEY has no (or a blank) VALUE, so the helper must not
+        # hand such variables to Git. The check looks at the environment the helper passes, which works on every platform.
+        broken = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.abc", "GIT_CONFIG_VALUE_0": "", "GIT_CONFIG_KEY_1": "core.def"}
+        done = subprocess.CompletedProcess([], 0, b"", b"")
+        with mock.patch.dict(os.environ, broken), mock.patch.object(subprocess, "run", return_value=done) as run:
+            git(["status"], Path("."))
+        passed = run.call_args.kwargs["env"]
+        self.assertEqual([k for k in passed if k.startswith("GIT_CONFIG_")], [])
+        self.assertTrue(passed, "the other variables (PATH and so on) must still be passed on")
+
     def test_end_to_end_workflow_and_working_tree_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = init_repo(Path(tmp) / "repo")
