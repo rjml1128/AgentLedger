@@ -1,6 +1,24 @@
 # Changelog
 
-First release, 2026-12-01. Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md` (AL-D010); all eight criteria are met.
+Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md` (AL-D010); all eight criteria were met at 1.0.0 (2026-12-01).
+
+## 1.0.1 - 2026-12-03
+
+Fixes from the first field trial of 1.0.0 (`project-history/dogfooding/RECORD_017_FIELD_TRIAL_1.md`). No change to the snapshot file format (schema stays 0.2.0).
+
+### Fixed
+
+- `verify`: a report line that cites a run is matched against the recorded command with quote characters ignored, so a command written with different quoting is no longer reported as contradicted. The contradiction message now says how to write the line (start it with the command, quotes aside, one command per line).
+- `verify`: command or test claims in the report that cite no recorded run now lower the ceiling to `no_objections_with_unknowns` and are counted as `command_claims_unrecorded`; before, they only stayed unverified.
+- `task dispatch --prompt N` refuses a prompt number that is not recorded for the task (record it with `task prompt` first, or leave out `--prompt`).
+- `task verdict`: without `--actor`, the reviewer is also recorded as the actor.
+- `task show`: the unknowns list now includes unverified claim counts (non-file claims, unrecorded command claims, failed, missing and stale or unknown required checks).
+- Tests: the Git helper in `tests/test_store.py` no longer passes on the caller's `GIT_CONFIG_*` variables, which made two tests fail in shells that define them (seen on Windows with Git 2.56).
+- CI: the test workflow runs on every pull request and push (no path filters), because the `main` ruleset requires all checks.
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`).
 
 ## 1.0.0 - 2026-12-01
 
