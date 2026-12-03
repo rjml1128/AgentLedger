@@ -20,7 +20,7 @@ Write the label next to each claim in your own summaries. Never turn a reported 
 
 `verify` returns the highest conclusion the evidence supports:
 - `unable_to_verify`, `needs_changes`, `no_objections_with_unknowns`, `no_mechanical_objections`.
-- A claim that cites `[run-NNNN]` is checked against that run: `corroborated`, `corroborated_stale` (the workspace changed after the run), `corroborated_freshness_unknown`, or `contradicted`. A claim without a run id stays unverified.
+- A claim that cites `[run-NNNN]` is checked against that run: `corroborated`, `corroborated_stale` (the workspace changed after the run), `corroborated_freshness_unknown`, or `contradicted`. A claim without a run id stays unverified, and a line in a Commands or Tests section that cites no recorded run (anything except "none") caps the ceiling at `no_objections_with_unknowns`; the count is `command_claims_unrecorded`. Run the command with `run` and cite `[run-NNNN]` to lift the cap.
 - A declared required check is judged by the latest recorded run of exactly that command, from any actor: `met` (exit 0 on the final state), `failed` (ceiling `needs_changes`), `stale`, `freshness_unknown` or `missing` (each caps the ceiling at `no_objections_with_unknowns`). A met check never raises the ceiling.
 - A snapshot taken during a merge, rebase or similar operation is not a clean baseline; the ceiling is capped.
 - Changes outside the allowed paths are scope violations. Hand-check anything the tool marks unverified.

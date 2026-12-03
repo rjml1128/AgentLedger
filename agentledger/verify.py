@@ -260,6 +260,17 @@ _RUN_ID_RE = re.compile(r"\[(run-\d{4,})\]")
 _CLAIM_EXIT_RE = re.compile(r"\bexit(?:\s*code)?\s*[:=]?\s*(-?\d+)", re.IGNORECASE)
 _SUCCESS_WORD_RE = re.compile(r"\b(ok|pass|passed|passing|success|successful|succeeded)\b", re.IGNORECASE)
 _COMMAND_BOUNDARY = " =-:(,;"
+# AL-FIX-002: report sections whose lines claim that a command, test or check was run.
+_COMMAND_SECTION_RE = re.compile(r"^(commands?(\s+run)?|tests?|test\s+results?|checks?|validation|verification)\b", re.IGNORECASE)
+_NOTHING_CLAIMED = {"none", "n/a", "na", "nothing", "no tests", "no commands", "not run", "not applicable"}
+
+
+def _is_unrecorded_command_claim(claim: dict[str, Any]) -> bool:
+    """A line in a Commands or Tests section that cites no recorded run and is not a plain "none"."""
+    if not _COMMAND_SECTION_RE.match(str(claim.get("section", "")).strip()):
+        return False
+    text = re.sub(r"^[-*+]\s+", "", str(claim.get("claim", "")).strip()).strip("`*_ .").casefold()
+    return bool(text) and text not in _NOTHING_CLAIMED
 
 
 def _command_variants(argv: list[str]) -> list[str]:
@@ -613,6 +624,7 @@ def verify_task(
 
     cited_claims = [c for c in parsed["unverified_claims"] if _RUN_ID_RE.search(c["claim"])]
     uncited_claims = [c for c in parsed["unverified_claims"] if not _RUN_ID_RE.search(c["claim"])]
+    unrecorded_command_claims = [c for c in uncited_claims if _is_unrecorded_command_claim(c)]
     command_evals = _evaluate_command_claims(cited_claims, tdir / "runs", end_snap)
     command_contradictions = [e for e in command_evals if e["status"] == "contradicted"]
     command_flags = [
@@ -760,8 +772,13 @@ def verify_task(
             reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
         for e in check_failures:
             reasons.append(f"required check failed ({e['run_id']}): {e['check']}: {e['detail']}")
-    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags:
+    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags or unrecorded_command_claims:
         ceiling = "no_objections_with_unknowns"
+        if unrecorded_command_claims:
+            reasons.append(
+                f"{len(unrecorded_command_claims)} command or test claim(s) in the report cite no recorded run "
+                "(run the command with `run` and cite [run-NNNN]); they are unverified"
+            )
         reasons.extend(operation_flags)
         reasons.extend(command_flags)
         reasons.extend(check_flags)
@@ -786,6 +803,7 @@ def verify_task(
         "unverified_non_file_claims": len(uncited_claims),
         "command_claims_corroborated": sum(1 for e in command_evals if e["status"] == "corroborated"),
         "command_claims_stale_or_unknown": len(command_flags),
+        "command_claims_unrecorded": len(unrecorded_command_claims),
         "command_claims_contradicted": len(command_contradictions),
     }
     if required:
