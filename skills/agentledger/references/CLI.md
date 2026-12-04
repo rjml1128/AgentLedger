@@ -11,6 +11,7 @@ python -m agentledger task dispatch TASK-0001 --state prepared --prompt 1
 python -m agentledger task dispatch TASK-0001 --state attempted --prompt 1 --executor worker-1
 python -m agentledger run TASK-0001 --actor worker-1 -- python scripts/run_tests.py
 python -m agentledger snapshot --task TASK-0001 --label end --note "After changes"
+python -m agentledger diff TASK-0001
 python -m agentledger report import TASK-0001 --file report.md --executor worker-1
 python -m agentledger verify TASK-0001
 python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead --note "why"
@@ -25,6 +26,7 @@ python -m agentledger export TASK-0001
 - `task new` creates the task and takes a baseline snapshot. `--allowed` and `--excluded` list paths; `--check "COMMAND"` (repeatable) declares a command that must have a passing recorded run.
 - `task prompt` stores the exact bytes of the prompt that was sent. With `--expect-sha256 HASH` it refuses, and stores nothing, unless the prompt matches the hash the orchestrator issued (the hash is of the text with CRLF turned into LF and trailing newlines removed, UTF-8, SHA-256). Use `--stdin` instead of `--file` to pipe the text in.
 - `task note TASK-ID --kind review|decision|gate|unverified|other --file note.md` stores a note verbatim (`--stdin` also works; `--prompt N` and `--report N` say what it is about). Use it for what is otherwise only in the chat: a reviewer's review message (above all why an attempt was rejected), an owner's decision, a gate that is still open (for example "next prompt waits for CI"), and what was not verified. The tool stores and lists notes; it does not check them.
+- `diff TASK-ID [--base REF] [--max-bytes N]` stores the working tree's diff against a base, new files included, exactly as Git printed it (`diffs/diff-NNNN.patch`, UTF-8 safe, no PowerShell redirection involved, `git apply` can replay it). Without `--base` the base is `HEAD`, so it shows uncommitted work only. When the executor has already committed on a branch, use `--base main` (or the branch it started from): the diff then starts at the merge base of that ref and HEAD and includes the commits and any uncommitted changes. Ignored files are left out. A diff over `--max-bytes` (2 MiB) is refused and nothing is stored. The command never writes to the repository: it uses a throwaway index and object directory outside it. The diff is observed evidence of what the workspace held when it was captured, not proof of who changed it.
 - `task dispatch` records a state: `prepared`, `attempted`, `acknowledged` or `uncertain`. Only `acknowledged` says the executor confirmed receipt. `--prompt N` must name a prompt that `task prompt` has already recorded; otherwise the command is refused.
 - `run TASK-ID [--actor NAME] [--timeout SECONDS] [--shell] -- COMMAND` runs a command, prints its output and records the command, exit code, output and a digest of the workspace before and after. Options go before `--`. The exit code is the command's own (124 on timeout, 127 if it could not start).
 - `snapshot --task TASK-ID --label baseline|checkpoint|end` records the Git state. `--no-hash` skips content hashing.
@@ -36,4 +38,4 @@ python -m agentledger export TASK-0001
 
 ## Records are plain files
 
-Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `notes/note-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.
+Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `notes/note-NNNN.md`, `diffs/diff-NNNN.patch`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.

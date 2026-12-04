@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agentledger import __version__
+from agentledger.diffcap import DEFAULT_MAX_DIFF_BYTES
 from agentledger.runs import (
     DEFAULT_TIMEOUT_SECONDS,
     current_workspace_digest,
@@ -28,6 +29,7 @@ from agentledger.store import (
     export_task,
     import_report,
     list_tasks,
+    record_diff,
     record_dispatch,
     record_note,
     record_prompt,
@@ -132,6 +134,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--note", default=None, help="Optional note")
     p_snap.add_argument("--force", action="store_true", help="Allow snapshot from a different repository")
     p_snap.add_argument("--no-hash", action="store_true", help="Disable content hashing in snapshot")
+
+    # diff ...
+    p_diff = subparsers.add_parser(
+        "diff",
+        help="Capture the working tree's diff against a base (new files included) and store it for a task. Never writes to the repository.",
+    )
+    _add_common_options(p_diff, suppress_defaults=True)
+    p_diff.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_diff.add_argument(
+        "--base", default=None, metavar="REF",
+        help="Compare from the merge base of REF and HEAD (for work that is already committed on a branch); default: HEAD",
+    )
+    p_diff.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_DIFF_BYTES, help="Refuse a larger diff (default: 2 MiB)")
+    p_diff.add_argument("--force", action="store_true", help="Allow a diff from a different repository")
 
     # verify ...
     p_verify = subparsers.add_parser("verify", help="Mechanically verify a report against snapshots.")
@@ -244,6 +260,12 @@ def _format_task_show(info: dict[str, Any]) -> str:
     for r in info["reports"]:
         ex = f" executor={r['executor']}" if r.get("executor") else ""
         lines.append(f"  - {r['filename']} sha256={r['sha256']} ({r['size']} bytes){ex} [{r['provenance']}]")
+    lines.append(f"Diffs [observed]: {len(info.get('diffs') or [])}")
+    for d in info.get("diffs") or []:
+        lines.append(
+            f"  - {d['filename']} sha256={d['sha256']} ({d['size']} bytes, {d['file_count']} file(s)) "
+            f"from {d['base_commit'][:12]} ({d['base_ref']}) [{d['provenance']}]"
+        )
     lines.append(f"Notes [reported]: {len(info.get('notes') or [])}")
     for n in info.get("notes") or []:
         about = "".join(
@@ -486,6 +508,29 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Exported {res['task_id']} ({res['file_count']} files): {res['export_file']}")
                 print(EXPORT_NOTICE)
+            return 0
+
+        if args.command == "diff":
+            res = record_diff(
+                store_dir,
+                task_id=args.task_id,
+                repo=args.repo,
+                base=args.base,
+                max_bytes=args.max_bytes,
+                force=args.force,
+                actor=args.actor,
+            )
+            if args.json:
+                _print_json(res)
+                print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+            else:
+                print(
+                    f"Recorded {res['diff_file']} (sha256={res['sha256']}, size={res['size']}, files={res['file_count']})"
+                )
+                print(f"  compared from {res['base_commit']} ({res['base_ref']}) with the working tree at {res['head']}")
+                if res["file_count"] == 0:
+                    print("  the diff is empty: no changes against that base (use --base REF if the work is already committed)")
+                print(SENSITIVE_DATA_NOTICE)
             return 0
 
         if args.command == "report" and args.report_command == "import":
