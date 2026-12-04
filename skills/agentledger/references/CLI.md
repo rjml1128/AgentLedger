@@ -24,6 +24,7 @@ python -m agentledger export TASK-0001
 
 - `task new` creates the task and takes a baseline snapshot. `--allowed` and `--excluded` list paths; `--check "COMMAND"` (repeatable) declares a command that must have a passing recorded run.
 - `task prompt` stores the exact bytes of the prompt that was sent. With `--expect-sha256 HASH` it refuses, and stores nothing, unless the prompt matches the hash the orchestrator issued (the hash is of the text with CRLF turned into LF and trailing newlines removed, UTF-8, SHA-256). Use `--stdin` instead of `--file` to pipe the text in.
+- `task note TASK-ID --kind review|decision|gate|unverified|other --file note.md` stores a note verbatim (`--stdin` also works; `--prompt N` and `--report N` say what it is about). Use it for what is otherwise only in the chat: a reviewer's review message (above all why an attempt was rejected), an owner's decision, a gate that is still open (for example "next prompt waits for CI"), and what was not verified. The tool stores and lists notes; it does not check them.
 - `task dispatch` records a state: `prepared`, `attempted`, `acknowledged` or `uncertain`. Only `acknowledged` says the executor confirmed receipt. `--prompt N` must name a prompt that `task prompt` has already recorded; otherwise the command is refused.
 - `run TASK-ID [--actor NAME] [--timeout SECONDS] [--shell] -- COMMAND` runs a command, prints its output and records the command, exit code, output and a digest of the workspace before and after. Options go before `--`. The exit code is the command's own (124 on timeout, 127 if it could not start).
 - `snapshot --task TASK-ID --label baseline|checkpoint|end` records the Git state. `--no-hash` skips content hashing.
@@ -35,4 +36,4 @@ python -m agentledger export TASK-0001
 
 ## Records are plain files
 
-Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.
+Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `notes/note-NNNN.md`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.

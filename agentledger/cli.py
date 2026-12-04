@@ -21,6 +21,7 @@ from agentledger.store import (
     SENSITIVE_DATA_NOTICE,
     StoreError,
     VALID_DISPATCH_STATES,
+    VALID_NOTE_KINDS,
     VALID_SNAPSHOT_LABELS,
     VALID_VERDICTS,
     create_task,
@@ -28,6 +29,7 @@ from agentledger.store import (
     import_report,
     list_tasks,
     record_dispatch,
+    record_note,
     record_prompt,
     record_snapshot,
     record_verdict,
@@ -83,6 +85,16 @@ def _build_parser() -> argparse.ArgumentParser:
     prompt_src = p_prompt.add_mutually_exclusive_group(required=True)
     prompt_src.add_argument("--file", help="Path to prompt file")
     prompt_src.add_argument("--stdin", action="store_true", help="Read prompt bytes from stdin")
+
+    p_note = task_sub.add_parser("note", help="Store a note verbatim (a review, an owner decision, an open gate, what was not verified).")
+    _add_common_options(p_note, suppress_defaults=True)
+    p_note.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_note.add_argument("--kind", required=True, choices=VALID_NOTE_KINDS, help="What the note is")
+    p_note.add_argument("--prompt", type=int, default=None, help="Prompt number the note is about")
+    p_note.add_argument("--report", type=int, default=None, help="Report number the note is about")
+    note_src = p_note.add_mutually_exclusive_group(required=True)
+    note_src.add_argument("--file", help="Path to the note file")
+    note_src.add_argument("--stdin", action="store_true", help="Read note bytes from stdin")
 
     p_dispatch = task_sub.add_parser("dispatch", help="Record a dispatch state for a task.")
     _add_common_options(p_dispatch, suppress_defaults=True)
@@ -232,6 +244,15 @@ def _format_task_show(info: dict[str, Any]) -> str:
     for r in info["reports"]:
         ex = f" executor={r['executor']}" if r.get("executor") else ""
         lines.append(f"  - {r['filename']} sha256={r['sha256']} ({r['size']} bytes){ex} [{r['provenance']}]")
+    lines.append(f"Notes [reported]: {len(info.get('notes') or [])}")
+    for n in info.get("notes") or []:
+        about = "".join(
+            f", {label} {n[key]}" for key, label in (("prompt_number", "prompt"), ("report_number", "report")) if n.get(key) is not None
+        )
+        lines.append(
+            f"  - {n['filename']} [{n['kind']}{about}] sha256={n['sha256']} ({n['size']} bytes) "
+            f"by {n.get('actor') or 'unknown'} [{n['provenance']}]"
+        )
     if info.get("latest_verification"):
         v = info["latest_verification"]
         lines.append(
@@ -308,6 +329,25 @@ def main(argv: list[str] | None = None) -> int:
                         f"  normalized_sha256={res['normalized_sha256']} "
                         + ("[expected hash verified]" if res["expected_sha256_verified"] else "[no expected hash given]")
                     )
+                    print(SENSITIVE_DATA_NOTICE)
+                return 0
+
+            if args.task_command == "note":
+                raw = _read_input_bytes(args.file, args.stdin)
+                res = record_note(
+                    store_dir,
+                    task_id=args.task_id,
+                    raw_bytes=raw,
+                    kind=args.kind,
+                    prompt_number=args.prompt,
+                    report_number=args.report,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                    print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+                else:
+                    print(f"Recorded {res['note_file']} (kind={res['kind']}, sha256={res['sha256']}, size={res['size']})")
                     print(SENSITIVE_DATA_NOTICE)
                 return 0
 
