@@ -108,13 +108,15 @@ class DiffCaptureTests(unittest.TestCase):
             (repo / "new.py").write_text("new = 1\n", encoding="utf-8")
             (repo / "allowed_dir" / "a.py").write_text("a = 9\n", encoding="utf-8")
             before = tree_state(repo)
-            scratch_before = set(Path(tempfile.gettempdir()).glob("agentledger-diff-*"))
+            scratch = Path(tmp) / "scratch"  # a private temp directory: other test files capture diffs in parallel
+            scratch.mkdir()
             files_before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.parts}
-            self.capture(repo)
+            with mock.patch.object(tempfile, "tempdir", str(scratch)):
+                self.capture(repo)
             self.assertEqual(tree_state(repo), before)
             files_after = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.parts}
             self.assertEqual(files_after, files_before)
-            self.assertEqual(set(Path(tempfile.gettempdir()).glob("agentledger-diff-*")) - scratch_before, set())
+            self.assertEqual(list(scratch.iterdir()), [])  # the throwaway index and object directory are removed
 
     def test_base_covers_work_that_is_already_committed_on_a_branch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
