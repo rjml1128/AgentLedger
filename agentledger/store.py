@@ -26,6 +26,7 @@ STORE_VERSION = 1
 VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
+VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
 EXPORT_NOTICE = "Export may contain sensitive prompts, reports and paths."
 _TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
@@ -589,6 +590,57 @@ def import_report(
     }
 
 
+def record_note(
+    store_dir: Path,
+    *,
+    task_id: str,
+    raw_bytes: bytes,
+    kind: str,
+    prompt_number: int | None = None,
+    report_number: int | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Store a note verbatim (a review, an owner decision, an open gate, what was not verified).
+
+    A note says what a person wrote or decided; the tool does not check it. It may point at a prompt or a report
+    of the task. Notes are append-only, like prompts and reports.
+    """
+    if kind not in VALID_NOTE_KINDS:
+        raise StoreError(f"invalid note kind {kind!r}; expected one of {VALID_NOTE_KINDS}")
+    if not decode_report_bytes(raw_bytes).strip():
+        raise StoreError("the note is empty; nothing was stored")
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    if prompt_number is not None and not (tdir / "prompts" / f"prompt-{prompt_number:04d}.md").is_file():
+        raise StoreError(f"prompt {prompt_number} is not recorded for {task_id}; nothing was stored")
+    if report_number is not None and not (tdir / "reports" / f"report-{report_number:04d}.md").is_file():
+        raise StoreError(f"report {report_number} is not recorded for {task_id}; nothing was stored")
+    num, note_path = _next_numbered_path(tdir / "notes", "note", ".md")
+    _write_atomic_bytes(note_path, raw_bytes)
+    sha256 = _sha256_bytes(raw_bytes)
+    data: dict[str, Any] = {
+        "note_number": num,
+        "filename": note_path.name,
+        "kind": kind,
+        "sha256": sha256,
+        "size": len(raw_bytes),
+    }
+    if prompt_number is not None:
+        data["prompt_number"] = prompt_number
+    if report_number is not None:
+        data["report_number"] = report_number
+    event = _append_event(tdir, event_type="note_recorded", actor=actor, provenance="reported", data=data)
+    return {
+        "task_id": task_id,
+        "note_number": num,
+        "note_file": str(note_path),
+        "kind": kind,
+        "sha256": sha256,
+        "size": len(raw_bytes),
+        "seq": event["seq"],
+    }
+
+
 def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
     """Build a structured summary of *task_id* with provenance tags and unknowns."""
     tdir = _task_dir(store_dir, task_id)
@@ -653,6 +705,22 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         }
         for e in events
         if e.get("type") == "report_imported"
+    ]
+    notes = [
+        {
+            "note_number": e["data"]["note_number"],
+            "filename": e["data"]["filename"],
+            "kind": e["data"]["kind"],
+            "sha256": e["data"]["sha256"],
+            "size": e["data"]["size"],
+            "prompt_number": e["data"].get("prompt_number"),
+            "report_number": e["data"].get("report_number"),
+            "actor": e.get("actor"),
+            "at": e["at"],
+            "provenance": e["provenance"],
+        }
+        for e in events
+        if e.get("type") == "note_recorded"
     ]
     verifications = [e for e in events if e.get("type") == "verification_recorded"]
     latest_verification = (
@@ -730,6 +798,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "prompts": prompts,
         "snapshots": snapshots,
         "reports": reports,
+        "notes": notes,
         "runs": [
             {
                 "run_id": e["data"]["run_id"],
