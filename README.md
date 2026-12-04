@@ -55,6 +55,7 @@ agentledger report import TASK-0001 --file report.md --executor worker-1
 agentledger verify TASK-0001                                 # claims vs evidence; prints a ceiling
 agentledger task verdict TASK-0001 --verdict accepted --reviewer you --note "checked the diff"
 agentledger task show TASK-0001 --workspace                  # everything, with provenance labels
+agentledger task handoff TASK-0001 --out handoff.md          # a paste-able packet for whoever continues the work
 ```
 
 The full list of commands is in [docs/QUICKSTART.md](docs/QUICKSTART.md), and the skill's own reference is `skills/agentledger/references/CLI.md`.

@@ -87,7 +87,12 @@ def capture_diff(repo: str | Path, *, base: str | None = None, max_bytes: int = 
         patch = git([*common, base_commit], check=False, extra_env=env)
         if patch.returncode not in (0, 1):
             raise DiffError("Git could not compute the diff")
-        stat_out = git([*common, "--stat=120", base_commit], check=False, extra_env=env)
+        # no --binary here: with it, git diff --stat prints the whole patch after the stat
+        stat_out = git(
+            ["-C", repo_root, "diff", "--stat=120", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base_commit],
+            check=False,
+            extra_env=env,
+        )
     finally:
         _remove_tree(scratch)
 
