@@ -50,6 +50,7 @@ agentledger task dispatch TASK-0001 --state attempted --prompt 1 --executor work
 # ... the agent works; it records its test runs with:
 agentledger run TASK-0001 --actor worker-1 -- python -m unittest
 agentledger snapshot --task TASK-0001 --label end
+agentledger diff TASK-0001                                   # store what changed, new files included (--base main if committed)
 agentledger report import TASK-0001 --file report.md --executor worker-1
 agentledger verify TASK-0001                                 # claims vs evidence; prints a ceiling
 agentledger task verdict TASK-0001 --verdict accepted --reviewer you --note "checked the diff"

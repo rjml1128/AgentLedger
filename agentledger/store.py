@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from agentledger.diffcap import DEFAULT_MAX_DIFF_BYTES, DiffError, capture_diff
 from agentledger.snapshot import VERSION, GitError, collect_snapshot, git
 
 STORE_VERSION = 1
@@ -641,6 +642,64 @@ def record_note(
     }
 
 
+def record_diff(
+    store_dir: Path,
+    *,
+    task_id: str,
+    repo: str | Path,
+    base: str | None = None,
+    max_bytes: int = DEFAULT_MAX_DIFF_BYTES,
+    force: bool = False,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Capture the working tree's diff against *base* (default HEAD) for *task_id*, new files included.
+
+    The diff is stored exactly as Git printed it (``diffs/diff-NNNN.patch``). It is observed evidence of what the
+    workspace contained when it was captured, not proof of who changed it.
+    """
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    task_record = _read_json(tdir / "task.json")
+    try:
+        captured = capture_diff(repo, base=base, max_bytes=max_bytes)
+    except DiffError as exc:
+        raise StoreError(str(exc)) from exc
+    task_roots = task_record.get("root_commits") or []
+    if task_roots and captured["root_commits"] != task_roots and not force:
+        raise StoreError(
+            f"repository root commits {captured['root_commits']} do not match task {task_id} root commits {task_roots}; "
+            "pass --force to override"
+        )
+    num, diff_path = _next_numbered_path(tdir / "diffs", "diff", ".patch")
+    _write_atomic_bytes(diff_path, captured["diff_bytes"])
+    sha256 = _sha256_bytes(captured["diff_bytes"])
+    data: dict[str, Any] = {
+        "diff_number": num,
+        "filename": diff_path.name,
+        "sha256": sha256,
+        "size": len(captured["diff_bytes"]),
+        "base_commit": captured["base_commit"],
+        "base_ref": captured["base_ref"],
+        "head": captured["head"],
+        "file_count": captured["file_count"],
+        "stat": captured["stat"],
+    }
+    event = _append_event(tdir, event_type="diff_captured", actor=actor, provenance="observed", data=data)
+    return {
+        "task_id": task_id,
+        "diff_number": num,
+        "diff_file": str(diff_path),
+        "sha256": sha256,
+        "size": data["size"],
+        "base_commit": data["base_commit"],
+        "base_ref": data["base_ref"],
+        "head": data["head"],
+        "file_count": data["file_count"],
+        "stat": data["stat"],
+        "seq": event["seq"],
+    }
+
+
 def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
     """Build a structured summary of *task_id* with provenance tags and unknowns."""
     tdir = _task_dir(store_dir, task_id)
@@ -722,6 +781,23 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         for e in events
         if e.get("type") == "note_recorded"
     ]
+    diffs = [
+        {
+            "diff_number": e["data"]["diff_number"],
+            "filename": e["data"]["filename"],
+            "sha256": e["data"]["sha256"],
+            "size": e["data"]["size"],
+            "base_commit": e["data"]["base_commit"],
+            "base_ref": e["data"]["base_ref"],
+            "head": e["data"]["head"],
+            "file_count": e["data"]["file_count"],
+            "stat": e["data"].get("stat", ""),
+            "at": e["at"],
+            "provenance": e["provenance"],
+        }
+        for e in events
+        if e.get("type") == "diff_captured"
+    ]
     verifications = [e for e in events if e.get("type") == "verification_recorded"]
     latest_verification = (
         {
@@ -799,6 +875,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "snapshots": snapshots,
         "reports": reports,
         "notes": notes,
+        "diffs": diffs,
         "runs": [
             {
                 "run_id": e["data"]["run_id"],
