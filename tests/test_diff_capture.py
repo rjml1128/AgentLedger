@@ -82,6 +82,7 @@ class DiffCaptureTests(unittest.TestCase):
             self.assertEqual(res["file_count"], 5)
             self.assertEqual(res["base_ref"], "HEAD")
             self.assertIn("5 files changed", res["stat"])
+            self.assertNotIn("diff --git", res["stat"])  # the stat is a summary, not a second copy of the patch
             shown = ok(run_cli(["task", "show", "TASK-0001", "--repo", str(repo)]))
             self.assertIn("Diffs [observed]: 1", shown)
             self.assertIn("5 file(s)", shown)

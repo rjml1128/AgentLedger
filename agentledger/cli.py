@@ -9,6 +9,7 @@ from typing import Any
 
 from agentledger import __version__
 from agentledger.diffcap import DEFAULT_MAX_DIFF_BYTES
+from agentledger.handoff import DEFAULT_MAX_DIFF_CHARS, build_handoff
 from agentledger.runs import (
     DEFAULT_TIMEOUT_SECONDS,
     current_workspace_digest,
@@ -97,6 +98,20 @@ def _build_parser() -> argparse.ArgumentParser:
     note_src = p_note.add_mutually_exclusive_group(required=True)
     note_src.add_argument("--file", help="Path to the note file")
     note_src.add_argument("--stdin", action="store_true", help="Read note bytes from stdin")
+
+    p_handoff = task_sub.add_parser(
+        "handoff",
+        help="Print a paste-able packet of everything a replacement orchestrator needs for one task (read-only).",
+    )
+    _add_common_options(p_handoff, suppress_defaults=True)
+    p_handoff.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_handoff.add_argument("--out", default=None, help="Write the packet to this file as UTF-8 instead of printing it")
+    p_handoff.add_argument("--full", action="store_true", help="Include every prompt and report in full, not only the latest")
+    p_handoff.add_argument("--no-diff", action="store_true", help="Leave the diff text out (the stat stays)")
+    p_handoff.add_argument(
+        "--max-diff-chars", type=int, default=DEFAULT_MAX_DIFF_CHARS,
+        help="Leave the diff text out when it is longer than this (default: 100000)",
+    )
 
     p_dispatch = task_sub.add_parser("dispatch", help="Record a dispatch state for a task.")
     _add_common_options(p_dispatch, suppress_defaults=True)
@@ -352,6 +367,26 @@ def main(argv: list[str] | None = None) -> int:
                         + ("[expected hash verified]" if res["expected_sha256_verified"] else "[no expected hash given]")
                     )
                     print(SENSITIVE_DATA_NOTICE)
+                return 0
+
+            if args.task_command == "handoff":
+                text = build_handoff(
+                    store_dir,
+                    task_id=args.task_id,
+                    full=args.full,
+                    include_diff=not args.no_diff,
+                    max_diff_chars=args.max_diff_chars,
+                )
+                if args.out:
+                    out_path = Path(args.out)
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_bytes(text.encode("utf-8"))
+                    print(f"Wrote {out_path} ({len(text.encode('utf-8'))} bytes)")
+                else:
+                    if hasattr(sys.stdout, "reconfigure"):
+                        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+                    sys.stdout.write(text)
+                print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
                 return 0
 
             if args.task_command == "note":
