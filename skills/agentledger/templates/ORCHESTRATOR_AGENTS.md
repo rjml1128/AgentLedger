@@ -21,7 +21,7 @@ Always include, in this order (add what this project learned, `<project-specific
 4. Exact commands to run and the output expected from each. The expected counts (tests before and after).
 5. What not to do: no new dependencies, no edits outside the allowed paths, no editing existing tests unless the prompt says which.
 6. Stop rules: when to stop and report instead of improvising (a failing existing test, a mismatch with the expected state, an unexpected file).
-7. The report format with exact headings. Every command the report cites carries its run id.
+7. The report format with exact headings. Every command the report cites carries its run id. The Files section must be headed `Files changed` with lines like `- modified: path (why)`: other headings, or a note after a colon, are not parsed, and every changed file then counts as unreported. Tell the owner to run `agentledger report check --file REPORT` before importing it.
 8. A final line the executor prints so the owner can see the report is complete.
 State exactly what an executor got wrong before, as a rule, with the reason. Do not leave decisions to the executor that you can make.
 

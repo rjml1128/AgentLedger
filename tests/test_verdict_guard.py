@@ -76,7 +76,7 @@ class VerdictGuardTests(unittest.TestCase):
             self.add_prompt_and_report(tmp, repo)
             self.ok(repo, "verify", "TASK-0001")
             self.ok(repo, "diff", "TASK-0001")
-            result = self.cli(repo, "task", "verdict", "TASK-0001", "--verdict", "accepted", "--reviewer", "lead", "--strict", "--json")
+            result = self.cli(repo, "task", "verdict", "TASK-0001", "--verdict", "accepted", "--reviewer", "lead", "--note", "checked by hand", "--strict", "--json")
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
             self.assertEqual(json.loads(result.stdout.decode("utf-8"))["warnings"], [])
             self.assertEqual(result.stderr.decode(errors="replace").count("warning:"), 0)

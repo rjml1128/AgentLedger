@@ -6,6 +6,7 @@
 - Pre-existing dirty/untracked paths: `<list or none>`
 
 ## Files changed
+(One line per file; put a note in parentheses at the end of the line, not after a colon. Check this file with `agentledger report check --file <this file>`.)
 - created: `<path>`
 - modified: `<path>`
 - deleted: `<path>`

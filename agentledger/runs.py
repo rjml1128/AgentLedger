@@ -103,6 +103,13 @@ def _bounded_output(data: bytes) -> tuple[bytes, bool]:
     return data[:half] + marker + data[-half:], True
 
 
+def start_error_message(exc: OSError, *, shell: bool, os_name: str) -> str:
+    message = f"could not start command: {exc}"
+    if not shell and os_name == "nt" and isinstance(exc, FileNotFoundError):
+        message += " (on Windows, commands such as pnpm, npm and yarn are .cmd scripts: run them with --shell)"
+    return message
+
+
 def record_run(
     store_dir: Path,
     *,
@@ -144,7 +151,7 @@ def record_run(
         timed_out = True
         output = exc.stdout or b""
     except OSError as exc:
-        start_error = f"could not start command: {exc}"
+        start_error = start_error_message(exc, shell=shell, os_name=os.name)
         output = start_error.encode("utf-8", errors="replace")
     duration = round(time.monotonic() - t0, 3)
     finished_at = _utc_now()

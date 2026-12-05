@@ -164,16 +164,20 @@ def parse_report(text: str) -> dict[str, Any]:
                 "provenance": "reported",
             })
 
+    headings = [h for h, _ in sections]
     if files_body is None:
         return {
             "claims_parsed": False,
             "claimed_files": [],
             "external_paths": [],
             "unverified_claims": unverified_claims,
+            "headings": headings,
+            "skipped_file_lines": [],
         }
 
     claimed_files: list[dict[str, str]] = []
     external_paths: list[str] = []
+    skipped_file_lines: list[str] = []
 
     for raw_line in files_body:
         stripped = raw_line.strip()
@@ -225,12 +229,53 @@ def parse_report(text: str) -> dict[str, Any]:
                     "action": "modified",
                     "path": normalize_rel_path(rhs),
                 })
+            else:
+                skipped_file_lines.append(stripped)
+        else:
+            skipped_file_lines.append(stripped)
 
     return {
         "claims_parsed": True,
         "claimed_files": claimed_files,
         "external_paths": external_paths,
         "unverified_claims": unverified_claims,
+        "headings": headings,
+        "skipped_file_lines": skipped_file_lines,
+    }
+
+
+FILES_SECTION_HELP = (
+    'Use a heading named "Files changed" (or "Files created" / "Files modified") and one line per file: '
+    "'- modified: path', '- created: path', '- deleted: path' or '- renamed: old => new'; "
+    "a note goes in parentheses at the end of the line, not after a colon."
+)
+
+
+def check_report_text(text: str) -> dict[str, Any]:
+    """Dry run of the report parser, for ``report check``: what was found, what was ignored, what to fix."""
+    parsed = parse_report(text)
+    run_ids = sorted(set(_RUN_ID_RE.findall(text)))
+    uncited = [c["claim"] for c in parsed["unverified_claims"] if not _RUN_ID_RE.search(c["claim"]) and _is_unrecorded_command_claim(c)]
+    problems: list[str] = []
+    if not parsed["claims_parsed"]:
+        problems.append("no Files section was found, so every changed file would count as unreported and the ceiling would be unable_to_verify. " + FILES_SECTION_HELP)
+    if parsed["skipped_file_lines"]:
+        problems.append(
+            f"{len(parsed['skipped_file_lines'])} line(s) in the Files section were not understood and would be ignored. " + FILES_SECTION_HELP
+        )
+    if uncited:
+        problems.append(
+            f"{len(uncited)} command or test line(s) cite no run id; run the command with `agentledger run` and end the line with [run-NNNN]"
+        )
+    return {
+        "headings": parsed["headings"],
+        "files_section_found": parsed["claims_parsed"],
+        "claimed_files": parsed["claimed_files"],
+        "external_paths": parsed["external_paths"],
+        "skipped_file_lines": parsed["skipped_file_lines"],
+        "run_ids": run_ids,
+        "uncited_command_claims": uncited,
+        "problems": problems,
     }
 
 
@@ -549,6 +594,10 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         ],
         *(["- (none declared)"] if not v.get("required_checks") else []),
         "",
+        "## Command Or Test Claims With No Run Id [reported]",
+        *[f"- {c}" for c in v.get("unrecorded_command_claims", [])],
+        *(["- (none)"] if not v.get("unrecorded_command_claims") else []),
+        "",
         "## Unverified Non-File Claims [reported]",
         *[f"- [{c['section']}] {c['claim']} -> {c['status']}" for c in v["unverified_claims"]],
         *(["- (none)"] if not v["unverified_claims"] else []),
@@ -625,6 +674,11 @@ def verify_task(
     cited_claims = [c for c in parsed["unverified_claims"] if _RUN_ID_RE.search(c["claim"])]
     uncited_claims = [c for c in parsed["unverified_claims"] if not _RUN_ID_RE.search(c["claim"])]
     unrecorded_command_claims = [c for c in uncited_claims if _is_unrecorded_command_claim(c)]
+    if parsed.get("skipped_file_lines"):
+        warnings.append(
+            f"{len(parsed['skipped_file_lines'])} line(s) in the report's Files section were not understood and ignored "
+            "(`report check FILE` shows which)"
+        )
     command_evals = _evaluate_command_claims(cited_claims, tdir / "runs", end_snap)
     command_contradictions = [e for e in command_evals if e["status"] == "contradicted"]
     command_flags = [
@@ -772,8 +826,13 @@ def verify_task(
             reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
         for e in check_failures:
             reasons.append(f"required check failed ({e['run_id']}): {e['check']}: {e['detail']}")
-    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags or unrecorded_command_claims:
+    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags or unrecorded_command_claims or unreported_changes:
         ceiling = "no_objections_with_unknowns"
+        if unreported_changes:
+            shown = ", ".join(unreported_changes[:5]) + (f" and {len(unreported_changes) - 5} more" if len(unreported_changes) > 5 else "")
+            reasons.append(
+                f"{len(unreported_changes)} changed file(s) are not named in the report's Files section: {shown}"
+            )
         if unrecorded_command_claims:
             reasons.append(
                 f"{len(unrecorded_command_claims)} command or test claim(s) in the report cite no recorded run "
@@ -835,6 +894,8 @@ def verify_task(
         "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
         "claim_evaluations": claim_evaluations,
         "unreported_changes": unreported_changes,
+        "unrecorded_command_claims": [c["claim"] for c in unrecorded_command_claims],
+        "skipped_file_lines": parsed.get("skipped_file_lines", []),
         "scope_violations": scope_violations,
         "scope_unknown": scope_unknown,
         "unverified_claims": uncited_claims,

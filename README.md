@@ -35,6 +35,8 @@ python -m pip install .
 agentledger --version
 ```
 
+If the shell says `agentledger` is not found (on Windows the pip `Scripts` folder is often not on `PATH`), use `python -m agentledger` instead; it behaves the same and works from any folder.
+
 For the setup the project recommends (Claude Desktop as orchestrator with the GitHub connector; Codex and Antigravity as executors with full local access), see [docs/RECOMMENDED_SETUP.md](docs/RECOMMENDED_SETUP.md).
 
 `python -m agentledger` works from a checkout without installing, which is also the way to use it on a machine that cannot reach PyPI (`python -m pip install .` needs to download the build tool `setuptools`; offline, use `python -m pip install --no-build-isolation .` with setuptools already installed, or run from the checkout). To use the skill, copy the `skills/agentledger/` folder to where your AI tool reads skills.
