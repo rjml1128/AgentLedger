@@ -14,7 +14,7 @@ python -m agentledger snapshot --task TASK-0001 --label end --note "After change
 python -m agentledger diff TASK-0001
 python -m agentledger report import TASK-0001 --file report.md --executor worker-1
 python -m agentledger verify TASK-0001
-python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead --note "why"
+python -m agentledger task verdict TASK-0001 --verdict accepted --reviewer lead --note "why"            # add --strict to refuse while evidence is missing
 python -m agentledger task show TASK-0001
 python -m agentledger task show TASK-0001 --workspace
 python -m agentledger task handoff TASK-0001 --out handoff.md
@@ -34,7 +34,7 @@ python -m agentledger export TASK-0001
 - `snapshot --task TASK-ID --label baseline|checkpoint|end` records the Git state. `--no-hash` skips content hashing.
 - `report import TASK-ID --file report.md --executor NAME` stores the executor's report verbatim (`--stdin` also works).
 - `verify TASK-ID` compares the report with the snapshots and the recorded runs. It prints a mechanical ceiling, not a verdict. It refuses when there is no report. `--report N` picks a report.
-- `task verdict TASK-ID --verdict accepted|rejected|needs_changes|unable_to_verify --reviewer NAME [--note TEXT]` records a verdict. The tool refuses a reviewer who is an executor of the task. The latest verdict wins; the earlier ones stay. Without `--actor`, the reviewer is also recorded as the actor.
+- `task verdict TASK-ID --verdict accepted|rejected|needs_changes|unable_to_verify --reviewer NAME [--note TEXT] [--strict]` records a verdict. The tool refuses a reviewer who is an executor of the task. The latest verdict wins; the earlier ones stay. Without `--actor`, the reviewer is also recorded as the actor. Before recording, it checks that the ledger holds what a reviewer should have seen and prints `warning:` lines on stderr (and `warnings` in the JSON) for what is missing: a recorded prompt, an imported report, a verification and a diff newer than the latest report, and, for `needs_changes` or `rejected`, a review note newer than the latest report. The verdict is still recorded; with `--strict` it is refused and nothing is stored. The tool checks that the evidence exists in the ledger, not that the reviewer read it.
 - `task show TASK-ID` prints a summary with a provenance label on every line, the latest dispatch state of each prompt, and a list of what is unknown (including how many claims the latest verification left unverified, and failed or missing required checks). With `--workspace` it also compares each recorded run with the current workspace (`unchanged`, `CHANGED`, `unknown`); it starts Git and writes nothing. After a commit it can show CHANGED for runs whose contents are identical (HEAD moved): a false alarm is possible, false comfort is not.
 - `task list` lists tasks. `export TASK-ID --out FILE.zip` writes the task folder and a SHA-256 manifest. Records may contain sensitive text; the tool is not a secret scanner.
 

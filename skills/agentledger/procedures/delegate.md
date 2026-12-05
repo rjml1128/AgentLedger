@@ -7,4 +7,5 @@
 5. Preserve the exact prompt actually sent. A drafted prompt is not proof of dispatch.
 6. Record dispatch state as confirmed, not dispatched, or uncertain. Never infer that the executor started merely because a prompt was prepared.
 7. Request a baseline observation before implementation and an end observation after implementation when Git capability exists.
-8. Require the executor to report files changed, commands run, test results, evidence, deviations, limitations, and unfinished work.
+8. Have the executor capture the diff after its end snapshot (`agentledger diff TASK-ID`, with `--base main` if it committed). Write down owner decisions that shape the task as notes (`task note TASK-ID --kind decision`).
+9. Require the executor to report files changed, commands run, test results, evidence, deviations, limitations, and unfinished work.

@@ -18,6 +18,6 @@ Task ID: `<TASK-ID>`
 - Run the tests again after your last edit, so the cited run covers the final workspace state.
 
 ## End and Report Rules
-- Before finishing, run `python -m agentledger snapshot --task <TASK-ID> --label end`.
+- Before finishing, run `python -m agentledger snapshot --task <TASK-ID> --label end`, then `python -m agentledger diff <TASK-ID>` (add `--base <BASE-BRANCH>` if you committed). It is read-only for the repository and captures new files too.
 - Report using the exact sections in `EXECUTOR_REPORT.md`:
   `## Start state`, `## Files changed` (`- created|modified|deleted: path`, `- renamed: old => new`), `## Commands run` (`- <command> => exit <code> [run-NNNN]`), `## Tests` (`- <command> => <summary line> [run-NNNN]`), `## Deviations`, `## Not verified / not done`, `## Unfinished work`, `## Confirmation` (Git-rules statement, only if true).
