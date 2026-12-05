@@ -19,6 +19,7 @@ from agentledger.runs import (
 )
 from agentledger.snapshot import GitError
 from agentledger.store import (
+    decode_report_bytes,
     EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
     StoreError,
@@ -39,7 +40,7 @@ from agentledger.store import (
     resolve_store_dir,
     show_task,
 )
-from agentledger.verify import verify_task
+from agentledger.verify import check_report_text, verify_task
 
 
 def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
@@ -202,6 +203,15 @@ def _build_parser() -> argparse.ArgumentParser:
     report_src.add_argument("--stdin", action="store_true", help="Read report bytes from stdin")
     p_import.add_argument("--executor", default=None, help="Executor name")
 
+    p_check = report_sub.add_parser(
+        "check",
+        help="Dry run: show which headings, files and run ids verify would find in a report (needs no task and writes nothing).",
+    )
+    _add_common_options(p_check, suppress_defaults=True)
+    check_src = p_check.add_mutually_exclusive_group(required=True)
+    check_src.add_argument("--file", help="Path to report file")
+    check_src.add_argument("--stdin", action="store_true", help="Read report bytes from stdin")
+
     return parser
 
 
@@ -315,6 +325,45 @@ def _format_task_show(info: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _verify_detail_lines(res: dict, limit: int = 15) -> list[str]:
+    """Names behind the counts: ceiling reasons, unreported files, uncited command claims, ignored Files lines."""
+
+    def block(title: str, items: list[str]) -> list[str]:
+        if not items:
+            return []
+        out = [f"{title}:"]
+        out.extend(f"  - {item}" for item in items[:limit])
+        if len(items) > limit:
+            out.append(f"  ... and {len(items) - limit} more (see the verification file)")
+        return out
+
+    lines = block("Reasons", list(res.get("reasons") or []))
+    lines += block("Changed files not named in the report", list(res.get("unreported_changes") or []))
+    lines += block("Command or test lines with no run id", list(res.get("unrecorded_command_claims") or []))
+    lines += block("Lines in the Files section that were not understood", list(res.get("skipped_file_lines") or []))
+    return lines
+
+
+def _report_check_lines(res: dict) -> list[str]:
+    lines = ["Headings found: " + (", ".join(res["headings"]) if res["headings"] else "(none)")]
+    lines.append(f"Files section found: {'yes' if res['files_section_found'] else 'NO'}")
+    lines.append(f"Files understood: {len(res['claimed_files'])}")
+    lines += [f"  - {f['action']}: {f['path']}" for f in res["claimed_files"]]
+    if res["skipped_file_lines"]:
+        lines.append(f"Files-section lines ignored: {len(res['skipped_file_lines'])}")
+        lines += [f"  - {item}" for item in res["skipped_file_lines"]]
+    lines.append("Run ids cited: " + (", ".join(res["run_ids"]) if res["run_ids"] else "(none)"))
+    if res["uncited_command_claims"]:
+        lines.append(f"Command or test lines with no run id: {len(res['uncited_command_claims'])}")
+        lines += [f"  - {item}" for item in res["uncited_command_claims"]]
+    if res["problems"]:
+        lines.append("Problems:")
+        lines += [f"  - {item}" for item in res["problems"]]
+    else:
+        lines.append("No problems found (this checks the shape only, not whether the claims are true).")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -326,6 +375,15 @@ def main(argv: list[str] | None = None) -> int:
             raw_args = raw_args[:split_at]
     args = parser.parse_args(raw_args)
     try:
+        if args.command == "report" and args.report_command == "check":
+            res = check_report_text(decode_report_bytes(_read_input_bytes(args.file, args.stdin)))
+            if args.json:
+                _print_json(res)
+            else:
+                for line in _report_check_lines(res):
+                    print(line)
+            return 0 if not res["problems"] else 1
+
         store_dir = resolve_store_dir(args.repo, args.store)
 
         if args.command == "task":
@@ -426,6 +484,8 @@ def main(argv: list[str] | None = None) -> int:
                     _print_json(res)
                 else:
                     print(f"Recorded dispatch for {res['task_id']}: state={res['state']} (seq={res['seq']})")
+                for warning in res["warnings"]:
+                    print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
             if args.task_command == "show":
@@ -511,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
                     f"Verified {res['task_id']}: {res['verification_id']} "
                     f"ceiling={res['mechanical_ceiling']} counts={res['counts']}"
                 )
+                for line in _verify_detail_lines(res):
+                    print(line)
             return 0
 
         if args.command == "run":

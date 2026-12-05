@@ -543,10 +543,18 @@ def record_dispatch(
         provenance="reported",
         data=data,
     )
+    warnings: list[str] = []
+    if prompt_number is None:
+        has_prompt = any(e.get("type") == "prompt_recorded" for e in _read_events(tdir))
+        warnings.append(
+            "no --prompt N was given, so this entry is not tied to a recorded prompt"
+            + (" (add --prompt N)" if has_prompt else "; no prompt is recorded for this task yet (task prompt, then dispatch with --prompt N)")
+        )
     return {
         "task_id": task_id,
         "state": state,
         "seq": event["seq"],
+        "warnings": warnings,
     }
 
 
@@ -898,7 +906,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
     }
 
 
-def verdict_warnings(events: list[dict[str, Any]], verdict: str) -> list[str]:
+def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | None = None) -> list[str]:
     """What is missing from the ledger that a reviewer should have in front of them before a verdict (advisory).
 
     The tool cannot know what the reviewer actually read; it only checks that the evidence exists in the ledger.
@@ -920,6 +928,13 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str) -> list[str]:
         warnings.append("the latest report has not been verified (verify)")
     if diff is None or diff < report:
         warnings.append("no diff has been captured since the latest report (diff, with --base main if the work is committed)")
+    if verdict == "accepted" and verification is not None and not (note or "").strip():
+        latest = [e for e in events if e.get("type") == "verification_recorded" and e["seq"] == verification][0]
+        ceiling = latest.get("data", {}).get("mechanical_ceiling")
+        if ceiling in {"unable_to_verify", "needs_changes"}:
+            warnings.append(
+                f"accepted, but the latest verification ceiling is {ceiling}; give the reason with --note (the reasons are in the verification file)"
+            )
     if verdict in {"needs_changes", "rejected"}:
         review_notes = [e["seq"] for e in events if e.get("type") == "note_recorded" and e.get("data", {}).get("kind") == "review"]
         if not any(seq > report for seq in review_notes):
@@ -958,7 +973,7 @@ def record_verdict(
     if reviewer.strip().casefold() in executors:
         raise StoreError("executor cannot approve own work")
 
-    warnings = verdict_warnings(events, verdict)
+    warnings = verdict_warnings(events, verdict, note)
     if strict and warnings:
         raise StoreError("not recorded (--strict): " + "; ".join(warnings))
 
