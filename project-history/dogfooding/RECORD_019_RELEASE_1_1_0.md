@@ -19,6 +19,8 @@ The ledger lives in the local Git directory (`.git/agentledger`), which is not p
 
 Tag `v1.1.0` on merge commit aba1515; `agentledger --version` prints `agentledger 1.1.0` on the owner's machine.
 
+Fresh install on the owner's Windows machine from the tag, in a throwaway virtual environment: `pip install git+https://github.com/rjml1128/AgentLedger.git@v1.1.0` built `agentledger-1.1.0`, `agentledger --version` printed `agentledger 1.1.0`, `task handoff --help` worked, and the environment was deleted afterwards. (pip printed the annotated tag object, aa22767, as the resolved commit; the tag points at aba1515.)
+
 ## How it was checked
 
 - Each executor branch was fetched by the technical lead, compared by normalized file hashes with the prototype, and the suite rerun on Linux (184 tests, 1 skipped) before the verdict command was given. CI ran on every pull request (10 required checks).
@@ -34,6 +36,5 @@ Tag `v1.1.0` on merge commit aba1515; `agentledger --version` prints `agentledge
 
 ## Not done
 
-- No fresh-install check of 1.1.0 is recorded yet.
 - The second field trial (on another orchestrator's real repository, using note, diff and handoff) was deferred until 1.1.0 and is the next work.
 - Still open: F4 and F6 (verdict and per-run freshness), F8, F9, F11, F12, the Node 20 action warning, a friendlier error for Git older than 2.22, DEC-09, DEC-10.
