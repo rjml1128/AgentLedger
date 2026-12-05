@@ -2,6 +2,28 @@
 
 Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md` (AL-D010); all eight criteria were met at 1.0.0 (2026-12-01).
 
+## 1.1.1 - 2026-12-06
+
+Fixes and guidance from the second field trial (RecordFlow Desktop, three real tasks) and the fresh-chat handoff test. No change to the snapshot file format (schema stays 0.2.0).
+
+### Added
+
+- `report check --file FILE` (or `--stdin`): a dry run of the report parser. It needs no task and writes nothing. It prints the headings found, whether a Files section was found, the files understood, the Files-section lines that would be ignored (for example `- path: reason`), the run ids cited and the command or test lines with no run id, and exits 1 when it finds a problem.
+- `verify` prints the names behind its counts: the ceiling reasons, the changed files the report does not name, the command or test lines with no run id and the Files-section lines that were not understood. The same lists are in the verification file and in the handoff packet.
+- `task dispatch` prints a warning when no `--prompt N` is given (the entry is still recorded).
+- `task verdict` warns when `accepted` is recorded while the latest verification ceiling is `unable_to_verify` or `needs_changes`; giving a reason with `--note` silences it, and `--strict` refuses it.
+- `task handoff` says that the ledger does not see GitHub (pull request, CI, merge) and to record those outcomes as notes.
+- On Windows, the launch error of `run` says that commands such as `pnpm` and `npm` are `.cmd` scripts and need `--shell`.
+
+### Changed
+
+- Changed files that the report does not name now lower the verification ceiling to `no_objections_with_unknowns`. Before, they were counted but did not change the ceiling.
+- The report format (a `Files changed` heading, one `- modified: path (why)` line per file, run ids on command lines) is stated in the executor prompt boilerplate, the executor report template and the orchestrator template. The docs say to attach a long handoff packet as a file instead of pasting it, and the README says to use `python -m agentledger` when the `agentledger` command is not on `PATH`.
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`). Visual and keyboard checks still have no evidence slot, so the ceiling for UI work stays at `no_objections_with_unknowns`.
+
 ## 1.1.0 - 2026-12-05
 
 Handing work over: a new orchestrator can pick up a task from the records, and diffs no longer depend on the chat. No change to the snapshot file format (schema stays 0.2.0).
