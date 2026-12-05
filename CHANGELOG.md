@@ -2,6 +2,27 @@
 
 Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md` (AL-D010); all eight criteria were met at 1.0.0 (2026-12-01).
 
+## 1.1.0 - 2026-12-05
+
+Handing work over: a new orchestrator can pick up a task from the records, and diffs no longer depend on the chat. No change to the snapshot file format (schema stays 0.2.0).
+
+### Added
+
+- `task note TASK-ID --kind KIND`: store a decision, review or free-form note verbatim (`notes/note-NNNN.md`, provenance reported).
+- `diff TASK-ID [--base REF] [--max-bytes N] [--force]`: store the working tree diff against a base exactly as Git prints it, new and binary files included, ignored files left out (`diffs/diff-NNNN.patch`, provenance observed). It never writes to the repository.
+- `task handoff TASK-ID [--out FILE] [--full] [--no-diff] [--max-diff-chars N]`: print one paste-able markdown packet with the next safe action, notes, prompts, reports, the latest verification, command runs and the latest diff, for a replacement orchestrator.
+- `task verdict` warns when it is recorded without a prompt, an imported report, a verification or a diff made after the latest report, or (for `needs_changes` and `rejected`) a review note; `--strict` refuses the verdict when any warning applies.
+- `task show` lists diffs and notes.
+- Skill: new template `ORCHESTRATOR_AGENTS.md` (roles, the first thing to do in a new session, reviewing a report and a diff, the human in the loop, what to do when cut off); the resume, verify and delegate procedures and the executor prompt boilerplate use the new commands.
+
+### Fixed
+
+- Test isolation: the diff and handoff tests no longer share a temporary directory when the test files run in parallel.
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`). The store stays local (`.git/agentledger`, not pushed); `task handoff` and `task export` are how it travels.
+
 ## 1.0.1 - 2026-12-03
 
 Fixes from the first field trial of 1.0.0 (`project-history/dogfooding/RECORD_017_FIELD_TRIAL_1.md`). No change to the snapshot file format (schema stays 0.2.0).
