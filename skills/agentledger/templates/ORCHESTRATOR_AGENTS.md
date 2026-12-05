@@ -9,7 +9,7 @@ Copy this into the project's `AGENTS.md` (and have `CLAUDE.md` point to it) and 
 
 ## First thing in a new session
 1. Read this file, the project's rules and the decision record (`<paths>`).
-2. Ask the owner for the handoff packet of every task that is not closed (`agentledger task handoff TASK-ID --out handoff.md`; the owner pastes it). Without it you do not know the open task, the last prompt or why an attempt was rejected.
+2. Ask the owner for the handoff packet of every task that is not closed (`agentledger task handoff TASK-ID --out handoff.md`; the owner attaches the file, because a long paste can be cut in the middle). Without it you do not know the open task, the last prompt or why an attempt was rejected.
 3. Do not give a verdict and do not write the next prompt before you have read the latest prompt, report, diff and notes in the packet. If something is missing, say what, and ask for it.
 4. Say in one sentence what you understand the state to be, and let the owner correct it.
 
@@ -45,7 +45,7 @@ A rejected attempt: record why, in your own words, as a note (`--kind review`), 
 - The owner decides: `<what only the owner decides: merging, releases, deleting, spending, scope changes>`.
 - You give the owner exact commands to run (copy-ready, one per line, with the expected result), never "run the usual".
 - A gate that is open (for example "the next prompt waits until CI is green") is recorded as a note (`--kind gate`) and respected until the owner says otherwise.
-- Decisions the owner makes in chat go into the ledger as a note (`--kind decision`) the same day, with the date.
+- Decisions the owner makes in chat go into the ledger as a note (`--kind decision`) the same day, with the date. So do the outcomes the ledger cannot see: the pull request number, whether CI passed, and the merge (commit hash). Without that note a replacement orchestrator does not know whether the task is finished.
 - When the owner is away or a question is not answered: take the most reasonable reading, say which one you took, and do not do anything that cannot be undone.
 
 ## When you are cut off

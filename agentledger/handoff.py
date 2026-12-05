@@ -88,6 +88,7 @@ def build_handoff(
     add("")
     add("## Read this first")
     add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info)}")
+    add("- The ledger does not see GitHub: whether a pull request was opened, CI passed or the work was merged is not recorded here unless a note says so. Ask the owner, and record the answer as a note (`task note --kind decision`).")
     add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes below first.")
     gates = [n for n in notes if n["kind"] == "gate"]
     unverified = [n for n in notes if n["kind"] == "unverified"]
