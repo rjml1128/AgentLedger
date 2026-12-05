@@ -898,6 +898,35 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
     }
 
 
+def verdict_warnings(events: list[dict[str, Any]], verdict: str) -> list[str]:
+    """What is missing from the ledger that a reviewer should have in front of them before a verdict (advisory).
+
+    The tool cannot know what the reviewer actually read; it only checks that the evidence exists in the ledger.
+    """
+
+    def last_seq(event_type: str) -> int | None:
+        seqs = [e["seq"] for e in events if e.get("type") == event_type]
+        return max(seqs) if seqs else None
+
+    prompt, report = last_seq("prompt_recorded"), last_seq("report_imported")
+    verification, diff = last_seq("verification_recorded"), last_seq("diff_captured")
+    warnings: list[str] = []
+    if prompt is None:
+        warnings.append("no prompt is recorded for this task, so the work cannot be compared with what was asked (task prompt)")
+    if report is None:
+        warnings.append("no executor report is imported, so there is nothing to compare the work with (report import)")
+        return warnings
+    if verification is None or verification < report:
+        warnings.append("the latest report has not been verified (verify)")
+    if diff is None or diff < report:
+        warnings.append("no diff has been captured since the latest report (diff, with --base main if the work is committed)")
+    if verdict in {"needs_changes", "rejected"}:
+        review_notes = [e["seq"] for e in events if e.get("type") == "note_recorded" and e.get("data", {}).get("kind") == "review"]
+        if not any(seq > report for seq in review_notes):
+            warnings.append("no review note was recorded since the latest report; why the work is not accepted will be lost with the chat (task note --kind review)")
+    return warnings
+
+
 def record_verdict(
     store_dir: Path,
     *,
@@ -907,8 +936,12 @@ def record_verdict(
     note: str | None = None,
     verification_number: int | None = None,
     actor: str = "unknown",
+    strict: bool = False,
 ) -> dict[str, Any]:
-    """Record a human/orchestrator verdict, refusing executor self-approval."""
+    """Record a human/orchestrator verdict, refusing executor self-approval.
+
+    Missing evidence is reported as ``warnings`` and does not stop the verdict, unless ``strict`` is set.
+    """
     if verdict not in VALID_VERDICTS:
         raise StoreError(f"invalid verdict {verdict!r}; expected one of {VALID_VERDICTS}")
     ensure_store(store_dir)
@@ -924,6 +957,10 @@ def record_verdict(
     }
     if reviewer.strip().casefold() in executors:
         raise StoreError("executor cannot approve own work")
+
+    warnings = verdict_warnings(events, verdict)
+    if strict and warnings:
+        raise StoreError("not recorded (--strict): " + "; ".join(warnings))
 
     data: dict[str, Any] = {
         "verdict": verdict,
@@ -946,6 +983,7 @@ def record_verdict(
         "verdict": verdict,
         "reviewer": reviewer,
         "seq": ev["seq"],
+        "warnings": warnings,
     }
 
 

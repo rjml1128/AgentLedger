@@ -26,6 +26,7 @@ AgentLedger is a Python 3.10+ standard-library command line tool that needs Git.
 - `references/CLI.md`: commands and what each records.
 - `references/EVIDENCE.md`: provenance labels, what the records can prove, verification ceilings, verdict rules, integrity checks.
 - `templates/STATE_CARD.md`: the summary to write when resuming or handing over.
+- `templates/ORCHESTRATOR_AGENTS.md`: a section for a project's `AGENTS.md` that teaches a replacement orchestrator how the project's prompts, reviews and human gates work.
 - `templates/INTERRUPTION_RECORD.md`: what to write when work stops without a report.
 - `templates/TASK.md`, `templates/EXECUTOR_PROMPT_BOILERPLATE.md`, `templates/EXECUTOR_REPORT.md`: task, prompt and report formats.
 

@@ -16,6 +16,7 @@ COMMAND_RE = re.compile(r"python -m agentledger ((?:task|report) [a-z]+|[a-z]+)"
 REQUIRED_TEMPLATE_WORDS = {
     "STATE_CARD.md": ["Dispatch state", "Safest next action", "Evidence needed first", "NOT FOUND"],
     "INTERRUPTION_RECORD.md": ["Dispatch state", "Retry rule", "Preserve", "outside the allowed paths"],
+    "ORCHESTRATOR_AGENTS.md": ["First thing in a new session", "task handoff", "Reviewing a report and a diff", "The human in the loop", "When you are cut off"],
 }
 
 

@@ -140,6 +140,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verdict.add_argument("--reviewer", required=True, help="Reviewer name")
     p_verdict.add_argument("--note", default=None, help="Optional note")
     p_verdict.add_argument("--verification", type=int, default=None, help="Verification number")
+    p_verdict.add_argument(
+        "--strict", action="store_true",
+        help="Refuse to record the verdict while evidence is missing from the ledger (prompt, report, verification, diff, review note); default: warn",
+    )
 
     # snapshot ...
     p_snap = subparsers.add_parser("snapshot", help="Capture a workspace snapshot for a task.")
@@ -460,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
                     note=args.note,
                     verification_number=args.verification,
                     actor=args.actor if args.actor not in (None, "unknown") else args.reviewer,
+                    strict=args.strict,
                 )
                 if args.json:
                     _print_json(res)
@@ -468,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
                         f"Recorded verdict for {res['task_id']}: "
                         f"{res['verdict']} by {res['reviewer']} (seq={res['seq']})"
                     )
+                for warning in res["warnings"]:
+                    print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
         if args.command == "snapshot":
