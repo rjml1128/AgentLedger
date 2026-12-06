@@ -32,6 +32,7 @@ VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
 VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other")
+VALID_CLOSURES = ("merged", "superseded", "abandoned")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
 EXPORT_NOTICE = "Export may contain sensitive prompts, reports and paths."
 _TASK_ID_RE = re.compile(r"^TASK-(\d{4,})$")
@@ -441,6 +442,14 @@ def create_task(
             },
         )
 
+    warnings: list[str] = []
+    counts = (snap_data or {}).get("current_worktree", {}).get("change_counts") or {}
+    if isinstance(counts.get("total"), int) and counts["total"] > 0:
+        warnings.append(
+            f"the working tree has {counts['total']} uncommitted change(s) (staged {counts.get('staged', 0)}, unstaged {counts.get('unstaged', 0)}, "
+            f"untracked {counts.get('untracked', 0)}) and the baseline includes them. If this task corrects earlier uncommitted work, record the "
+            "correction as the next prompt of that earlier task instead (`task prompt`); otherwise commit or stash first, so verify can tell the two pieces of work apart."
+        )
     return {
         "task_id": task_id,
         "task_dir": str(tdir),
@@ -448,6 +457,7 @@ def create_task(
         "events_file": str(tdir / "events.jsonl"),
         "baseline_snapshot": str(snapshot_path) if snapshot_path else None,
         "base_commit": base_commit,
+        "warnings": warnings,
     }
 
 
@@ -729,6 +739,58 @@ def import_report(
     }
 
 
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+
+
+@_locked
+def record_closure(
+    store_dir: Path,
+    *,
+    task_id: str,
+    closed_as: str,
+    commit: str | None = None,
+    by_task: str | None = None,
+    note: str | None = None,
+    actor: str = "unknown",
+) -> dict[str, Any]:
+    """Record how a task ended outside the ledger: merged, superseded by another task, or abandoned.
+
+    This is not a verdict: nothing is accepted or rejected, and the verdict history stays as it is. The tool cannot
+    see GitHub, so ``merged`` and its commit are what the person says. A later prompt for the task reopens it.
+    """
+    if closed_as not in VALID_CLOSURES:
+        raise StoreError(f"invalid closure {closed_as!r}; expected one of {VALID_CLOSURES}")
+    if commit is not None and closed_as != "merged":
+        raise StoreError("--commit only goes with --as merged; nothing was stored")
+    if by_task is not None and closed_as != "superseded":
+        raise StoreError("--by only goes with --as superseded; nothing was stored")
+    if commit is not None and not _COMMIT_RE.match(commit):
+        raise StoreError(f"{commit!r} is not a commit hash (7 to 64 hex characters); nothing was stored")
+    if closed_as == "abandoned" and not (note or "").strip():
+        raise StoreError("--as abandoned needs --note with the reason; nothing was stored")
+    ensure_store(store_dir)
+    tdir = _task_dir(store_dir, task_id)
+    if by_task is not None:
+        if by_task == task_id:
+            raise StoreError("a task cannot supersede itself; nothing was stored")
+        if not _TASK_ID_RE.match(by_task) or not (Path(store_dir) / "tasks" / by_task / "task.json").is_file():
+            raise StoreError(f"{by_task} is not a task in this store; nothing was stored")
+    events = _read_events(tdir)
+    warnings: list[str] = []
+    verdicts = [e for e in events if e.get("type") == "verdict_recorded"]
+    if closed_as == "merged" and not (verdicts and verdicts[-1]["data"].get("verdict") == "accepted"):
+        warnings.append("no accepted verdict is recorded for this task; the ledger will show it as merged without one")
+    data: dict[str, Any] = {"closed_as": closed_as}
+    if commit:
+        data["commit"] = commit.lower()
+    if by_task:
+        data["by_task"] = by_task
+    if note and note.strip():
+        data["note"] = note.strip()
+    event = _append_event(tdir, event_type="task_closed", actor=actor, provenance="reported", data=data)
+    return {"task_id": task_id, "closed_as": closed_as, "seq": event["seq"], "warnings": warnings, **{k: v for k, v in data.items() if k != "closed_as"}}
+
+
 @_locked
 def record_note(
     store_dir: Path,
@@ -950,6 +1012,12 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         if verifications
         else None
     )
+    closures = [e for e in events if e.get("type") == "task_closed"]
+    latest_closure = (
+        {**closures[-1]["data"], "seq": closures[-1]["seq"], "at": closures[-1]["at"], "actor": closures[-1].get("actor"), "provenance": closures[-1]["provenance"]}
+        if closures
+        else None
+    )
     verdicts = [e for e in events if e.get("type") == "verdict_recorded"]
     latest_verdict = (
         {
@@ -1033,6 +1101,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         ],
         "latest_verification": latest_verification,
         "latest_verdict": latest_verdict,
+        "closure": latest_closure,
         "unknowns": unknowns,
         "event_count": len(events),
     }

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from agentledger.snapshot import VERSION
-from agentledger.store import StoreError, _task_dir, decode_report_bytes, show_task
+from agentledger.store import StoreError, _read_events, _task_dir, decode_report_bytes, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
 
@@ -42,7 +42,21 @@ def _first_line(text: str) -> str:
     return "(empty)"
 
 
-def _next_action(info: dict[str, Any]) -> str:
+def _closure_sentence(closure: dict[str, Any]) -> str:
+    extra = "".join(f", {k} {closure[k]}" for k in ("commit", "by_task") if closure.get(k))
+    note = f" Note: {closure['note']}" if closure.get("note") else ""
+    return (
+        f"The task is closed as {closure['closed_as']}{extra} (recorded by {closure.get('actor') or 'unknown'} at {closure['at']}; "
+        f"what the person said, not checked against GitHub).{note} Nothing remains unless a new prompt reopens it."
+    )
+
+
+def _next_action(info: dict[str, Any], events: list[dict[str, Any]] | None = None) -> str:
+    closure = info.get("closure")
+    if closure and events is not None:
+        newest = max((int(e.get("seq") or 0) for e in events if e.get("type") != "task_closed"), default=0)
+        if int(closure["seq"]) > newest:
+            return _closure_sentence(closure)
     prompts, reports = info["prompts"], info["reports"]
     verification, verdict = info.get("latest_verification"), info.get("latest_verdict")
     if not prompts:
@@ -87,7 +101,7 @@ def build_handoff(
     )
     add("")
     add("## Read this first")
-    add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info)}")
+    add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, _read_events(tdir))}")
     add("- The ledger does not see GitHub: whether a pull request was opened, CI passed or the work was merged is not recorded here unless a note says so. Ask the owner, and record the answer as a note (`task note --kind decision`).")
     add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes below first.")
     gates = [n for n in notes if n["kind"] == "gate"]

@@ -10,10 +10,18 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ### Added
 
+- `task close TASK-ID --as merged|superseded|abandoned` records how a task ended outside the ledger (`--commit HASH` with merged, `--by TASK-ID` with superseded, `--note` required with abandoned). It is not a verdict and changes no verdict. The board shows the new phase and `task list --open` hides the task; a later prompt, dispatch, report, verification or verdict reopens it. `task show` prints the closure and `task handoff` says the task is closed.
+- `task list` has a `report-pending` phase: the executor recorded an end snapshot and no report is imported yet.
+- `task new` warns when the working tree has uncommitted changes (the baseline then includes them) and says a correction to earlier uncommitted work is the next prompt of that task.
 - Orchestrator template: how to run two executors at the same time, one lane per folder and branch (`git worktree add`).
 - `task list` is now a state board. Each task shows its phase (`no-prompt`, `prompt-ready`, `with-executor`, `needs-verify`, `in-review`, or the verdict), its base commit, its branch, the executor and who acts next. The phase and the next step are derived from the order of the recorded events; they are a reading aid, not a decision, and the ledger still cannot see GitHub. `task list --open` leaves out tasks whose verdict is `accepted` or `rejected`. The JSON gains `phase`, `next_action`, `open`, `branch`, `executor`, `last_event_at` and `shares_branch_with`; the old keys stay. A warning is printed when two open tasks have the same branch, because if they share a folder their changes mix in each other's diff and verification.
 - `task dispatch --state prepared|attempted` warns when the repository's HEAD has moved since the task's baseline snapshot, and names the fix (`snapshot --task TASK-ID --label baseline`; verify uses the latest baseline). A stale baseline made `verify` list files from earlier commits as not reported.
 - `verify` names which unreported files were changed by commits made after the baseline, adds a warning that the baseline may be stale, and records them as `unreported_from_commits` in the verification file.
+
+### Changed
+
+- The shared-branch warning in `task list` now applies only to tasks in flight (`prompt-ready`, `with-executor`, `report-pending`). Old unfinished tasks no longer trigger it.
+- `verify`: a file the report names as modified, that was already modified (uncommitted) at the baseline and is identical at the end, is now `unverifiable` with the reason, not `contradicted`. The task did not change it, but the earlier work may be what the report means, so the ceiling is `no_objections_with_unknowns` (with the reason and the file names), not `needs_changes`. With a clean baseline, a claimed file that did not change is still `contradicted`.
 
 ## 1.1.1 - 2026-12-06
 

@@ -714,6 +714,7 @@ def verify_task(
     new_or_changed: dict[str, str] = {}
     change_reasons: dict[str, str] = {}
     ambiguous_preexisting: dict[str, str] = {}
+    unchanged_already_modified: dict[str, str] = {}
     for k, p in end_observed.items():
         if k in baseline_dirty and k in end_dirty and k not in committed_map:
             b_sha = baseline_hashes.get(k)
@@ -721,6 +722,7 @@ def verify_task(
             if b_sha and e_sha:
                 if b_sha == e_sha:
                     # Identical content at baseline and end -> unchanged; exclude from changed & scope.
+                    unchanged_already_modified[k] = p
                     continue
                 new_or_changed[k] = p
                 change_reasons[k] = "modified while already dirty"
@@ -735,6 +737,8 @@ def verify_task(
             return "new_or_changed"
         if k in ambiguous_preexisting:
             return "ambiguous_preexisting"
+        if k in unchanged_already_modified:
+            return "unchanged_already_modified"
         return "unchanged"
 
     repo_root_path = Path(os.path.realpath(os.fspath(repo)))
@@ -749,7 +753,7 @@ def verify_task(
             claimed_keys.add(_path_key(claim["orig_path"]))
 
         cls = _classify(c_path)
-        if cls == "ambiguous_preexisting":
+        if cls in ("ambiguous_preexisting", "unchanged_already_modified"):
             status = "unverifiable"
         elif cls == "new_or_changed":
             if c_action == "created" and repo_root_path.is_dir() and not (repo_root_path / c_path).exists() and c_key not in committed_map:
@@ -768,6 +772,11 @@ def verify_task(
         }
         if c_key in change_reasons:
             ev_entry["reason"] = change_reasons[c_key]
+        if cls == "unchanged_already_modified":
+            ev_entry["reason"] = (
+                "already modified (uncommitted) at the baseline and identical at the end, so this task did not change it; "
+                "the earlier work may be what the report means"
+            )
         claim_evaluations.append(ev_entry)
 
     unreported_changes = sorted(
@@ -818,6 +827,7 @@ def verify_task(
     }
 
     contradictions = [c for c in claim_evaluations if c["status"] == "contradicted"]
+    dirty_unchanged_claims = [c for c in claim_evaluations if c["classification"] == "unchanged_already_modified"]
     reasons: list[str] = []
     if end_snap is None or not parsed["claims_parsed"]:
         ceiling = "unable_to_verify"
@@ -835,7 +845,7 @@ def verify_task(
             reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
         for e in check_failures:
             reasons.append(f"required check failed ({e['run_id']}): {e['check']}: {e['detail']}")
-    elif ambiguous_preexisting or scope_unknown or operation_flags or command_flags or check_flags or unrecorded_command_claims or unreported_changes:
+    elif ambiguous_preexisting or scope_unknown or dirty_unchanged_claims or operation_flags or command_flags or check_flags or unrecorded_command_claims or unreported_changes:
         ceiling = "no_objections_with_unknowns"
         if unreported_changes:
             shown = ", ".join(unreported_changes[:5]) + (f" and {len(unreported_changes) - 5} more" if len(unreported_changes) > 5 else "")
@@ -850,6 +860,12 @@ def verify_task(
         reasons.extend(operation_flags)
         reasons.extend(command_flags)
         reasons.extend(check_flags)
+        if dirty_unchanged_claims:
+            shown = ", ".join(c["path"] for c in dirty_unchanged_claims[:5]) + (f" and {len(dirty_unchanged_claims) - 5} more" if len(dirty_unchanged_claims) > 5 else "")
+            reasons.append(
+                f"{len(dirty_unchanged_claims)} file(s) named in the report were already modified (uncommitted) at the baseline and are unchanged at the end, "
+                f"so this task's changes to them cannot be told apart from the earlier work: {shown}"
+            )
         if ambiguous_preexisting:
             reasons.append(f"{len(ambiguous_preexisting)} ambiguous pre-existing path(s) without comparable hashes")
         if scope_unknown:

@@ -9,16 +9,21 @@ from typing import Any
 
 from agentledger.store import _TASK_ID_RE, _read_events, _task_dir, show_task
 
-CLOSED_PHASES = ("accepted", "rejected")
+CLOSED_PHASES = ("accepted", "rejected", "merged", "superseded", "abandoned")
+IN_FLIGHT_PHASES = ("prompt-ready", "with-executor", "report-pending")
 
 _NEXT_ACTION = {
     "no-prompt": "orchestrator: record the prompt (task prompt)",
     "prompt-ready": "owner: send the prompt to the executor, then record the dispatch",
     "with-executor": "executor: working; the owner imports the report when it arrives",
+    "report-pending": "owner: import the report (report import); the executor has recorded an end snapshot",
     "needs-verify": "orchestrator: run verify on the latest report",
     "in-review": "orchestrator: read the evidence and record a verdict",
     "accepted": "owner: CI and merge (the ledger does not track them)",
     "rejected": "closed: rejected",
+    "merged": "done: merged",
+    "superseded": "closed: superseded",
+    "abandoned": "closed: abandoned",
     "needs_changes": "orchestrator: write the next prompt for this task",
     "unable_to_verify": "orchestrator: get the missing evidence, or write the next prompt",
 }
@@ -29,13 +34,26 @@ def _last_seq(events: list[dict[str, Any]], event_type: str) -> int:
     return max(seqs) if seqs else 0
 
 
-def derive_phase(events: list[dict[str, Any]], latest_verdict: str | None) -> str:
-    """Name the phase of a task from the order of its recorded events."""
+def _last_end_snapshot_seq(events: list[dict[str, Any]]) -> int:
+    seqs = [int(e.get("seq") or 0) for e in events if e.get("type") == "snapshot_recorded" and e.get("data", {}).get("label") == "end"]
+    return max(seqs) if seqs else 0
+
+
+def derive_phase(events: list[dict[str, Any]], latest_verdict: str | None, latest_closure: str | None = None) -> str:
+    """Name the phase of a task from the order of its recorded events.
+
+    A closure (merged, superseded, abandoned) counts when nothing was recorded after it; a later prompt, dispatch,
+    report, verification or verdict reopens the task.
+    """
     prompt_seq = _last_seq(events, "prompt_recorded")
     dispatch_seq = _last_seq(events, "dispatch_recorded")
     report_seq = _last_seq(events, "report_imported")
     verification_seq = _last_seq(events, "verification_recorded")
     verdict_seq = _last_seq(events, "verdict_recorded")
+    closure_seq = _last_seq(events, "task_closed")
+    newest_work = max(prompt_seq, dispatch_seq, report_seq, verification_seq, verdict_seq)
+    if closure_seq > newest_work and latest_closure:
+        return latest_closure
     newest_work = max(prompt_seq, dispatch_seq, report_seq, verification_seq)
     if verdict_seq > newest_work and latest_verdict:
         return latest_verdict
@@ -43,9 +61,21 @@ def derive_phase(events: list[dict[str, Any]], latest_verdict: str | None) -> st
         return "no-prompt"
     if report_seq > prompt_seq:
         return "in-review" if verification_seq > report_seq else "needs-verify"
+    if _last_end_snapshot_seq(events) > prompt_seq:
+        return "report-pending"
     if dispatch_seq > prompt_seq:
         return "with-executor"
     return "prompt-ready"
+
+
+def _next_action_text(phase: str, closure: dict[str, Any] | None) -> str:
+    text = _NEXT_ACTION[phase]
+    if closure and phase == closure.get("closed_as"):
+        if phase == "merged" and closure.get("commit"):
+            text += f" (commit {closure['commit'][:7]})"
+        if phase == "superseded" and closure.get("by_task"):
+            text += f" by {closure['by_task']}"
+    return text
 
 
 def board_rows(store_dir, *, open_only: bool = False) -> list[dict[str, Any]]:
@@ -59,7 +89,8 @@ def board_rows(store_dir, *, open_only: bool = False) -> list[dict[str, Any]]:
         info = show_task(store_dir, task_id=entry.name)
         events = _read_events(_task_dir(store_dir, entry.name))
         verdict = info.get("latest_verdict")
-        phase = derive_phase(events, verdict["verdict"] if verdict else None)
+        closure = info.get("closure")
+        phase = derive_phase(events, verdict["verdict"] if verdict else None, closure["closed_as"] if closure else None)
         baselines = [s for s in info["snapshots"] if s["label"] == "baseline"]
         by_prompt = info["dispatch"]["by_prompt"]
         executor = next((d["executor"] for d in reversed(by_prompt) if d.get("executor")), None)
@@ -67,7 +98,7 @@ def board_rows(store_dir, *, open_only: bool = False) -> list[dict[str, Any]]:
             "task_id": info["task_id"],
             "title": info["title"],
             "phase": phase,
-            "next_action": _NEXT_ACTION[phase],
+            "next_action": _next_action_text(phase, closure),
             "open": phase not in CLOSED_PHASES,
             "base_commit": info["base_commit"],
             "branch": baselines[-1].get("branch") if baselines else None,
@@ -77,14 +108,15 @@ def board_rows(store_dir, *, open_only: bool = False) -> list[dict[str, Any]]:
             "snapshots": len(info["snapshots"]),
             "prompts": len(info["prompts"]),
             "reports": len(info["reports"]),
+            "closure": closure if phase == (closure or {}).get("closed_as") else None,
             "shares_branch_with": [],
         })
     open_by_branch: dict[str, list[str]] = {}
     for row in rows:
-        if row["open"] and row["branch"]:
+        if row["phase"] in IN_FLIGHT_PHASES and row["branch"]:
             open_by_branch.setdefault(row["branch"], []).append(row["task_id"])
     for row in rows:
-        if row["open"] and row["branch"]:
+        if row["phase"] in IN_FLIGHT_PHASES and row["branch"]:
             row["shares_branch_with"] = [t for t in open_by_branch[row["branch"]] if t != row["task_id"]]
     if open_only:
         rows = [row for row in rows if row["open"]]
@@ -113,7 +145,7 @@ def lane_warnings(rows: list[dict[str, Any]]) -> list[str]:
             continue
         seen.add(group)
         warnings.append(
-            f"{', '.join(group)} are open on the same branch ({row['branch']}). If they also share one folder, "
+            f"{', '.join(group)} are in flight on the same branch ({row['branch']}). If they also share one folder, "
             "each task's changes show up in the other's diff and verification. Give each its own worktree "
             "(see 'Two executors at the same time' in ORCHESTRATOR_AGENTS.md) or finish one first."
         )
