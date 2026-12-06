@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 SCHEMA_VERSION = "0.2.0"
 DEFAULT_MAX_PATHS = 50
 DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024

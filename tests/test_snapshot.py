@@ -255,7 +255,7 @@ class SnapshotIntegrationTests(unittest.TestCase):
         from agentledger import __version__
         from agentledger.snapshot import VERSION
         self.assertEqual(__version__, VERSION)
-        self.assertEqual(__version__, "1.1.0")
+        self.assertEqual(__version__, "1.1.1")
 
     @unittest.skipIf(os.name == "nt", "non-UTF-8 filenames are not supported on Windows")
     def test_non_utf8_filename_round_trips(self):
