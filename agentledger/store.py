@@ -589,6 +589,45 @@ def record_prompt(
     }
 
 
+def baseline_warning(events: list[dict[str, Any]], task_id: str, repo: str | Path) -> str | None:
+    """Say so when the repository's HEAD is not the HEAD of the task's latest baseline snapshot (read-only).
+
+    Files changed by commits made after the baseline count as this task's changes in ``verify``, so work that starts
+    on a stale baseline is reported as having unreported files. Returns None when the baseline is current or Git
+    cannot answer.
+    """
+    heads = [e["data"].get("head") for e in events if e.get("type") == "snapshot_recorded" and e["data"].get("label") == "baseline"]
+    base = heads[-1] if heads else None
+    if not base:
+        return None
+    try:
+        now = git(["-C", os.fspath(repo), "rev-parse", "HEAD"], check=False)
+        if now.returncode != 0:
+            return None
+        head = now.stdout.decode("utf-8", errors="replace").strip()
+        if head == base:
+            return None
+        count = git(["-C", os.fspath(repo), "rev-list", "--count", f"{base}..{head}"], check=False)
+    except (GitError, OSError):
+        return None
+    fix = f"Take a new baseline before the executor starts: `snapshot --task {task_id} --label baseline` (verify uses the latest baseline)."
+    if count.returncode != 0:
+        return (
+            f"the task's baseline is {base[:7]} but the repository is at {head[:7]}, which does not contain it (another branch?). "
+            f"Files that differ between the two would count as this task's changes. {fix}"
+        )
+    n = int(count.stdout.strip() or b"0")
+    if n == 0:
+        return (
+            f"the task's baseline is {base[:7]} but the repository is at {head[:7]}, which is not ahead of it. "
+            f"{fix}"
+        )
+    return (
+        f"the task's baseline is {base[:7]} but the repository is now at {head[:7]}, {n} commit(s) later. "
+        f"Files those commits changed would count as this task's changes and verify would list them as not reported. {fix}"
+    )
+
+
 @_locked
 def record_dispatch(
     store_dir: Path,
@@ -599,8 +638,13 @@ def record_dispatch(
     executor: str | None = None,
     note: str | None = None,
     actor: str = "unknown",
+    repo: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Record a dispatch state transition without inferring prior or next states."""
+    """Record a dispatch state transition without inferring prior or next states.
+
+    When *repo* is given and the state is ``prepared`` or ``attempted``, a warning says whether the repository's HEAD
+    has moved since the task's latest baseline snapshot (see ``baseline_warning``).
+    """
     if state not in VALID_DISPATCH_STATES:
         raise StoreError(f"invalid dispatch state {state!r}; expected one of {VALID_DISPATCH_STATES}")
     ensure_store(store_dir)
@@ -631,6 +675,10 @@ def record_dispatch(
             "no --prompt N was given, so this entry is not tied to a recorded prompt"
             + (" (add --prompt N)" if has_prompt else "; no prompt is recorded for this task yet (task prompt, then dispatch with --prompt N)")
         )
+    if repo is not None and state in ("prepared", "attempted"):
+        stale = baseline_warning(_read_events(tdir), task_id, repo)
+        if stale:
+            warnings.append(stale)
     return {
         "task_id": task_id,
         "state": state,

@@ -774,6 +774,14 @@ def verify_task(
         p for k, p in new_or_changed.items() if k not in claimed_keys
     )
 
+    unreported_from_commits = sorted(p for p in unreported_changes if _path_key(p) in committed_map)
+    if unreported_from_commits and baseline_head and end_head:
+        warnings.append(
+            f"{len(unreported_from_commits)} unreported file(s) were changed by commits between the baseline ({baseline_head[:7]}) and the end "
+            f"HEAD ({end_head[:7]}), not by uncommitted edits. If those commits were made before this task started, the baseline is stale: "
+            "take a new baseline before the executor starts (`snapshot --label baseline`)."
+        )
+
     allowed = task_record.get("scope", {}).get("allowed") or []
     excluded = task_record.get("scope", {}).get("excluded") or []
     scope_violations: list[dict[str, str]] = []
@@ -896,6 +904,7 @@ def verify_task(
             "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
             "claim_evaluations": claim_evaluations,
             "unreported_changes": unreported_changes,
+            "unreported_from_commits": unreported_from_commits,
             "unrecorded_command_claims": [c["claim"] for c in unrecorded_command_claims],
             "skipped_file_lines": parsed.get("skipped_file_lines", []),
             "scope_violations": scope_violations,
