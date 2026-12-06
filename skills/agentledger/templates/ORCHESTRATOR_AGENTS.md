@@ -48,6 +48,18 @@ A rejected attempt: record why, in your own words, as a note (`--kind review`), 
 - Decisions the owner makes in chat go into the ledger as a note (`--kind decision`) the same day, with the date. So do the outcomes the ledger cannot see: the pull request number, whether CI passed, and the merge (commit hash). Without that note a replacement orchestrator does not know whether the task is finished.
 - When the owner is away or a question is not answered: take the most reasonable reading, say which one you took, and do not do anything that cannot be undone.
 
+## Two executors at the same time
+
+One lane is one folder, one branch and one executor. Never put two open tasks in the same folder: each task's snapshot, diff and scope check would see the other task's files, and the first task fails verification for work it did not do.
+
+- Make the second lane with Git's own worktrees, from the main clone: `git worktree add ..\<repo>-lane2 -b <branch> main`. A branch can be checked out in only one folder, so two lanes always mean two branches.
+- Open each executor on its own folder. Run every agentledger command for a task with `--repo <that task's folder>` (the ledger is shared, so `task list` shows the tasks of all lanes).
+- Write the folder and the branch into the executor prompt and make its first command check them (`git rev-parse --show-toplevel`, `git branch --show-current`); it stops if they differ.
+- A correction or addition to work that is not committed yet is the next prompt of the same task, in the same lane, to the same executor. Start a new task only for work that is independent.
+- Each folder needs its own build output (`node_modules`, a Rust `target` folder, a virtual environment).
+- Finish a lane with its own pull request. After it is merged, `git worktree remove ..\<repo>-lane2` and delete the branch. The second pull request needs main merged into its branch first.
+- Writers to one task take turns by themselves (a `.lock` file in the task folder), so an executor and the owner can write to the same task at the same time.
+
 ## When you are cut off
 You cannot always know. So, after every review, leave things in a state a stranger can continue: the review is a note, the verdict is recorded, the next prompt (if any) is saved, and the owner has the new handoff packet.
 

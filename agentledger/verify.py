@@ -19,6 +19,7 @@ from agentledger.store import (
     StoreError,
     _append_event,
     _next_numbered_path,
+    _task_lock,
     _read_json,
     _task_dir,
     _utc_now,
@@ -873,60 +874,61 @@ def verify_task(
             "checks_missing": sum(1 for e in check_evals if e["status"] == "missing"),
         })
 
-    v_dir = tdir / "verification"
-    num, v_json_path = _next_numbered_path(v_dir, "verification", ".json")
-    v_md_path = v_dir / f"verification-{num:04d}.md"
-    verification_id = f"verification-{num:04d}"
+    with _task_lock(tdir):
+        v_dir = tdir / "verification"
+        num, v_json_path = _next_numbered_path(v_dir, "verification", ".json")
+        v_md_path = v_dir / f"verification-{num:04d}.md"
+        verification_id = f"verification-{num:04d}"
 
-    result: dict[str, Any] = {
-        "verification_id": verification_id,
-        "verification_number": num,
-        "task_id": task_id,
-        "generated_at": _utc_now(),
-        "report_file": report_path.name,
-        "baseline_snapshot": baseline_path.name if baseline_path else None,
-        "end_snapshot": end_path.name if end_path else None,
-        "claims_parsed": parsed["claims_parsed"],
-        "external_paths": parsed["external_paths"],
-        "base_checks": base_checks,
-        "operation_checks": operation_checks,
-        "observed_new_or_changed": sorted(new_or_changed.values()),
-        "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
-        "claim_evaluations": claim_evaluations,
-        "unreported_changes": unreported_changes,
-        "unrecorded_command_claims": [c["claim"] for c in unrecorded_command_claims],
-        "skipped_file_lines": parsed.get("skipped_file_lines", []),
-        "scope_violations": scope_violations,
-        "scope_unknown": scope_unknown,
-        "unverified_claims": uncited_claims,
-        "command_claim_evaluations": command_evals,
-        "required_checks": check_evals,
-        "warnings": warnings,
-        "counts": counts,
-        "mechanical_ceiling": ceiling,
-        "reasons": reasons,
-        "provenance": "derived",
-    }
-
-    _write_atomic_json(v_json_path, result)
-    _write_atomic_bytes(v_md_path, _format_verification_md(result).encode("utf-8"))
-
-    ev = _append_event(
-        tdir,
-        event_type="verification_recorded",
-        actor=actor,
-        provenance="derived",
-        data={
-            "verification_number": num,
+        result: dict[str, Any] = {
             "verification_id": verification_id,
-            "json_file": v_json_path.name,
-            "md_file": v_md_path.name,
-            "mechanical_ceiling": ceiling,
-            "counts": counts,
+            "verification_number": num,
+            "task_id": task_id,
+            "generated_at": _utc_now(),
+            "report_file": report_path.name,
+            "baseline_snapshot": baseline_path.name if baseline_path else None,
+            "end_snapshot": end_path.name if end_path else None,
             "claims_parsed": parsed["claims_parsed"],
-        },
-    )
-    result["seq"] = ev["seq"]
+            "external_paths": parsed["external_paths"],
+            "base_checks": base_checks,
+            "operation_checks": operation_checks,
+            "observed_new_or_changed": sorted(new_or_changed.values()),
+            "ambiguous_preexisting": sorted(ambiguous_preexisting.values()),
+            "claim_evaluations": claim_evaluations,
+            "unreported_changes": unreported_changes,
+            "unrecorded_command_claims": [c["claim"] for c in unrecorded_command_claims],
+            "skipped_file_lines": parsed.get("skipped_file_lines", []),
+            "scope_violations": scope_violations,
+            "scope_unknown": scope_unknown,
+            "unverified_claims": uncited_claims,
+            "command_claim_evaluations": command_evals,
+            "required_checks": check_evals,
+            "warnings": warnings,
+            "counts": counts,
+            "mechanical_ceiling": ceiling,
+            "reasons": reasons,
+            "provenance": "derived",
+        }
+
+        _write_atomic_json(v_json_path, result)
+        _write_atomic_bytes(v_md_path, _format_verification_md(result).encode("utf-8"))
+
+        ev = _append_event(
+            tdir,
+            event_type="verification_recorded",
+            actor=actor,
+            provenance="derived",
+            data={
+                "verification_number": num,
+                "verification_id": verification_id,
+                "json_file": v_json_path.name,
+                "md_file": v_md_path.name,
+                "mechanical_ceiling": ceiling,
+                "counts": counts,
+                "claims_parsed": parsed["claims_parsed"],
+            },
+        )
+        result["seq"] = ev["seq"]
     result["json_file"] = str(v_json_path)
     result["md_file"] = str(v_md_path)
     return result

@@ -2,6 +2,16 @@
 
 Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md` (AL-D010); all eight criteria were met at 1.0.0 (2026-12-01).
 
+## Unreleased
+
+### Fixed
+
+- Writers to one task take turns. Every write that numbers a record or appends an event now takes a lock file (`.lock` in the task folder), so an executor and the owner writing to the same task at the same moment can no longer produce duplicate sequence numbers or overwrite a numbered file (a note, a run, a report). Writers to different tasks never wait for each other.
+
+### Added
+
+- Orchestrator template: how to run two executors at the same time, one lane per folder and branch (`git worktree add`).
+
 ## 1.1.1 - 2026-12-06
 
 Fixes and guidance from the second field trial (RecordFlow Desktop, three real tasks) and the fresh-chat handoff test. No change to the snapshot file format (schema stays 0.2.0).

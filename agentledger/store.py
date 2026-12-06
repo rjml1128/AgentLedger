@@ -10,11 +10,15 @@ by 1. Concurrent writers to the same task are not supported.
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import json
 import os
 import re
 import tempfile
+import threading
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -152,6 +156,80 @@ def ensure_store(store_dir: Path) -> Path:
             f"store is not writable ({store_dir}): {exc}; use --store PATH to specify a writable location"
         ) from exc
     return store_dir
+
+
+LOCK_FILE_NAME = ".lock"
+LOCK_TIMEOUT_SECONDS = 60.0
+LOCK_STALE_SECONDS = 300.0
+_LOCK_STATE = threading.local()
+
+
+@contextlib.contextmanager
+def _task_lock(task_dir: Path, *, timeout: float = LOCK_TIMEOUT_SECONDS, stale_after: float = LOCK_STALE_SECONDS):
+    """Take the task's write lock so two writers never read the same last number.
+
+    The lock is a file created exclusively in the task directory. It is re-entrant inside one thread. A lock file older
+    than ``stale_after`` seconds is taken to belong to a process that died and is removed. Waiting longer than
+    ``timeout`` seconds raises StoreError; nothing is written in that case.
+    """
+    held = getattr(_LOCK_STATE, "held", None)
+    if held is None:
+        held = _LOCK_STATE.held = {}
+    key = os.path.realpath(task_dir)
+    if held.get(key):
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    lock_path = Path(task_dir) / LOCK_FILE_NAME
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except (FileExistsError, PermissionError):
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+            except OSError:
+                age = 0.0
+            if age > stale_after:
+                with contextlib.suppress(OSError):
+                    lock_path.unlink()
+                continue
+            if time.monotonic() > deadline:
+                raise StoreError(
+                    f"another writer holds {lock_path} (waited {timeout:.0f} s); if no agentledger command is running, delete that file and retry"
+                ) from None
+            time.sleep(0.02)
+        except OSError as exc:
+            raise StoreError(f"cannot take the write lock {lock_path}: {exc}") from exc
+    try:
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    finally:
+        os.close(fd)
+    held[key] = 1
+    try:
+        yield
+    finally:
+        held.pop(key, None)
+        with contextlib.suppress(OSError):
+            lock_path.unlink()
+
+
+def _locked(func):
+    """Run a store function that takes ``task_id`` while holding that task's write lock."""
+
+    @functools.wraps(func)
+    def wrapper(store_dir, *args, **kwargs):
+        task_id = kwargs.get("task_id")
+        if task_id is None:
+            return func(store_dir, *args, **kwargs)
+        with _task_lock(_task_dir(Path(store_dir), task_id)):
+            return func(store_dir, *args, **kwargs)
+
+    return wrapper
 
 
 def _validate_task_id(task_id: str) -> str:
@@ -373,6 +451,7 @@ def create_task(
     }
 
 
+@_locked
 def record_snapshot(
     store_dir: Path,
     *,
@@ -454,6 +533,7 @@ def normalized_sha256(raw_bytes: bytes) -> str:
     return hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n").rstrip(b"\n")).hexdigest()
 
 
+@_locked
 def record_prompt(
     store_dir: Path,
     *,
@@ -509,6 +589,7 @@ def record_prompt(
     }
 
 
+@_locked
 def record_dispatch(
     store_dir: Path,
     *,
@@ -558,6 +639,7 @@ def record_dispatch(
     }
 
 
+@_locked
 def import_report(
     store_dir: Path,
     *,
@@ -599,6 +681,7 @@ def import_report(
     }
 
 
+@_locked
 def record_note(
     store_dir: Path,
     *,
@@ -650,6 +733,7 @@ def record_note(
     }
 
 
+@_locked
 def record_diff(
     store_dir: Path,
     *,
@@ -942,6 +1026,7 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | Non
     return warnings
 
 
+@_locked
 def record_verdict(
     store_dir: Path,
     *,
@@ -1022,7 +1107,7 @@ def export_task(
         raise StoreError(f"cannot create export directory {zip_path.parent}: {exc}") from exc
 
     files = sorted(
-        (p for p in tdir.rglob("*") if p.is_file()),
+        (p for p in tdir.rglob("*") if p.is_file() and p.name != LOCK_FILE_NAME),
         key=lambda p: p.relative_to(tdir).as_posix(),
     )
     manifest_files: list[dict[str, Any]] = []

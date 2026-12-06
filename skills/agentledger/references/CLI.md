@@ -42,4 +42,6 @@ python -m agentledger export TASK-0001
 
 ## Records are plain files
 
+Writers to one task take turns: every write takes a lock file (`.lock` in the task folder), removed when the write is done. A lock older than five minutes is taken to be left by a dead process and is removed. A write that waits 60 seconds refuses and stores nothing; if no agentledger command is running, delete the file and retry. Writers to different tasks never wait for each other.
+
 Every record (`task.json`, `events.jsonl`, `prompts/prompt-NNNN.md`, `notes/note-NNNN.md`, `diffs/diff-NNNN.patch`, `snapshots/<label>-NNNN.json`, `reports/report-NNNN.md`, `runs/run-NNNN.json`) is a UTF-8 file that can be pasted into a chat. The ledger is append-only: a mistake is corrected by recording a newer entry, never by editing an old one.

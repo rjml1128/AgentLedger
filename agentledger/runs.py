@@ -16,6 +16,7 @@ from agentledger.store import (
     StoreError,
     _append_event,
     _next_numbered_path,
+    _task_lock,
     _sha256_bytes,
     _task_dir,
     _utc_now,
@@ -158,55 +159,56 @@ def record_run(
     after, _ = _digest_now(repo)
 
     stored, truncated = _bounded_output(output)
-    number, json_path = _next_numbered_path(tdir / "runs", "run", ".json")
-    run_id = f"run-{number:04d}"
-    out_path = json_path.with_suffix(".out")
-    _write_atomic_bytes(out_path, stored)
+    with _task_lock(tdir):
+        number, json_path = _next_numbered_path(tdir / "runs", "run", ".json")
+        run_id = f"run-{number:04d}"
+        out_path = json_path.with_suffix(".out")
+        _write_atomic_bytes(out_path, stored)
 
-    record: dict[str, Any] = {
-        "run_id": run_id,
-        "run_number": number,
-        "task_id": task_id,
-        "argv": list(argv),
-        "shell": shell,
-        "started_at": started_at,
-        "finished_at": finished_at,
-        "duration_s": duration,
-        "timeout_s": timeout,
-        "timed_out": timed_out,
-        "start_error": start_error,
-        "exit_code": exit_code,
-        "output_file": out_path.name,
-        "output_sha256": _sha256_bytes(output),
-        "output_bytes": len(output),
-        "output_truncated": truncated,
-        "workspace_before": before,
-        "workspace_after": after,
-        "python_version": platform.python_version(),
-        "git_version": (before_snap.get("observation") or {}).get("git_version"),
-        "platform": platform.platform(),
-        "actor": actor,
-        "provenance": "observed",
-    }
-    _write_atomic_bytes(json_path, (json.dumps(record, ensure_ascii=True, indent=2) + "\n").encode("utf-8"))
-    event = _append_event(
-        tdir,
-        event_type="command_run",
-        actor=actor,
-        provenance="observed",
-        data={
+        record: dict[str, Any] = {
             "run_id": run_id,
             "run_number": number,
-            "json_file": json_path.name,
-            "output_file": out_path.name,
+            "task_id": task_id,
             "argv": list(argv),
-            "exit_code": exit_code,
+            "shell": shell,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "duration_s": duration,
+            "timeout_s": timeout,
             "timed_out": timed_out,
-            "workspace_after_digest": after["digest"],
-            "workspace_after_partial": after["partial"],
-        },
-    )
-    record["seq"] = event["seq"]
+            "start_error": start_error,
+            "exit_code": exit_code,
+            "output_file": out_path.name,
+            "output_sha256": _sha256_bytes(output),
+            "output_bytes": len(output),
+            "output_truncated": truncated,
+            "workspace_before": before,
+            "workspace_after": after,
+            "python_version": platform.python_version(),
+            "git_version": (before_snap.get("observation") or {}).get("git_version"),
+            "platform": platform.platform(),
+            "actor": actor,
+            "provenance": "observed",
+        }
+        _write_atomic_bytes(json_path, (json.dumps(record, ensure_ascii=True, indent=2) + "\n").encode("utf-8"))
+        event = _append_event(
+            tdir,
+            event_type="command_run",
+            actor=actor,
+            provenance="observed",
+            data={
+                "run_id": run_id,
+                "run_number": number,
+                "json_file": json_path.name,
+                "output_file": out_path.name,
+                "argv": list(argv),
+                "exit_code": exit_code,
+                "timed_out": timed_out,
+                "workspace_after_digest": after["digest"],
+                "workspace_after_partial": after["partial"],
+            },
+        )
+        record["seq"] = event["seq"]
     record["json_file"] = str(json_path)
     record["output_path"] = str(out_path)
     record["_raw_output"] = output
