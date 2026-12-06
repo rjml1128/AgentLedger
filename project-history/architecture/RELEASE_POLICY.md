@@ -1,12 +1,16 @@
 # Release policy
 
-Date: 2026-12-06. Status: proposed (AL-D015), for the owner's decision. Requested by the owner after four releases in five days (1.0.0 on 2026-12-01, 1.0.1 on 2026-12-03, 1.1.0 on 2026-12-05, 1.1.1 on 2026-12-06).
+Date: 2026-12-06. Status: decided (AL-D015). Requested by the owner after four releases in five days (1.0.0 on 2026-12-01, 1.0.1 on 2026-12-03, 1.1.0 on 2026-12-05, 1.1.1 on 2026-12-06).
+
+## Decision (owner, 2026-12-06)
+
+Frequent releases are fine while the tool is at an early stage and its users are the people building it. The trigger rules and the cadence limit below are NOT in force now; they are the policy to adopt when outside users depend on the tool (the first issue or pull request from someone who is not the owner, or the first installation reported by someone else). What is adopted now is the part that makes a release cheap: the `Unreleased` changelog section, the one-task release change, and the release record in a single pull request.
 
 ## Why
 
 Each release costs several cycles: a version-bump task (prompt, Codex run, verification, pull request, CI), a tag, a GitHub release page, a fresh-install check, a record and a decision register row. When every merged fix becomes a release, that cost is paid again and again, and users see a version number that changes faster than the tool does.
 
-## The rule
+## The rule (for when outside users exist)
 
 Merging is continuous. Releasing is not. `main` is always in a releasable state, but a version is cut only when a trigger below applies.
 
