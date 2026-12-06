@@ -127,6 +127,61 @@ def _is_files_heading(heading: str) -> bool:
     return bool(_FILES_HEADING_RE.match(heading.strip()))
 
 
+_TABLE_SEPARATOR_RE = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$")
+_RULE_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
+_FENCE_RE = re.compile(r"^(```|~~~)")
+
+
+def _claim_units(body: list[str]) -> list[str]:
+    """Turn the lines of a report section (other than Files) into the statements that count as unverified claims.
+
+    A markdown table is one statement (not one per row) and so is a fenced code block; table separator lines, rules,
+    fences, labels that end with a colon and plain "none" lines are not statements. A line, row or code line that
+    cites a run id always stays on its own, because the cited run is checked separately.
+    """
+    units: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        s = body[i].strip()
+        if not s:
+            i += 1
+            continue
+        if _FENCE_RE.match(s):
+            j, block = i + 1, []
+            while j < n and not _FENCE_RE.match(body[j].strip()):
+                if body[j].strip():
+                    block.append(body[j].strip())
+                j += 1
+            i = j + 1
+            units.extend(b for b in block if _RUN_ID_RE.search(b))
+            rest = [b for b in block if not _RUN_ID_RE.search(b)]
+            if rest:
+                units.append(f"(code block, {len(rest)} line(s)) {rest[0]}")
+            continue
+        if s.startswith("|"):
+            j, rows = i, []
+            while j < n and body[j].strip().startswith("|"):
+                rows.append(body[j].strip())
+                j += 1
+            i = j
+            header = rows[0] if len(rows) > 1 and _TABLE_SEPARATOR_RE.match(rows[1]) else None
+            data = [r for r in (rows[2:] if header else rows) if not _TABLE_SEPARATOR_RE.match(r)]
+            units.extend(r for r in data if _RUN_ID_RE.search(r))
+            rest = [r for r in data if not _RUN_ID_RE.search(r)]
+            if rest:
+                units.append(f"(table, {len(rest)} row(s)) {header if header else rest[0]}")
+            continue
+        i += 1
+        if _RULE_RE.match(s):
+            continue
+        if not _RUN_ID_RE.search(s):
+            text = re.sub(r"^[-*+]\s+", "", s).strip()
+            if text.endswith(":") or text.strip("`*_ .").casefold() in _NOTHING_CLAIMED:
+                continue
+        units.append(s)
+    return units
+
+
 def parse_report(text: str) -> dict[str, Any]:
     """Parse the Files section and collect unverified non-file claims."""
     lines = text.splitlines()
@@ -154,10 +209,7 @@ def parse_report(text: str) -> dict[str, Any]:
             if files_body is None:
                 files_body = body
             continue
-        for raw_line in body:
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
+        for stripped in _claim_units(body):
             unverified_claims.append({
                 "section": heading,
                 "claim": stripped,

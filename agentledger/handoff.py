@@ -125,7 +125,8 @@ def build_handoff(
     add("## State")
     add(f"- Prompts {len(prompts)}, reports {len(reports)}, notes {len(notes)}, diffs {len(diffs)}, command runs {len(info['runs'])}")
     for d in info["dispatch"]["by_prompt"]:
-        add(f"- Prompt {d['prompt_number']} dispatch [reported]: {d['state']}" + (f", executor {d['executor']}" if d.get("executor") else ""))
+        which = f"Prompt {d['prompt_number']} dispatch" if d["prompt_number"] is not None else "Dispatch with no prompt number"
+        add(f"- {which} [reported]: {d['state']}" + (f", executor {d['executor']}" if d.get("executor") else ""))
     verdict = info.get("latest_verdict")
     if verdict:
         add(f"- Latest verdict [reported]: {verdict['verdict']} by {verdict['reviewer']} at {verdict['at']}" + (f" - {verdict['note']}" if verdict.get("note") else ""))
