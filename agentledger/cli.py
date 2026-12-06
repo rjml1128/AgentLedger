@@ -23,6 +23,7 @@ from agentledger.store import (
     EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
     StoreError,
+    VALID_CLOSURES,
     VALID_DISPATCH_STATES,
     VALID_NOTE_KINDS,
     VALID_SNAPSHOT_LABELS,
@@ -31,6 +32,7 @@ from agentledger.store import (
     export_task,
     import_report,
     record_diff,
+    record_closure,
     record_dispatch,
     record_note,
     record_prompt,
@@ -121,6 +123,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dispatch.add_argument("--prompt", type=int, default=None, help="Prompt number")
     p_dispatch.add_argument("--executor", default=None, help="Executor name")
     p_dispatch.add_argument("--note", default=None, help="Optional note")
+
+    p_close = task_sub.add_parser("close", help="Record how a task ended outside the ledger: merged, superseded or abandoned (not a verdict).")
+    _add_common_options(p_close, suppress_defaults=True)
+    p_close.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_close.add_argument("--as", dest="closed_as", required=True, choices=VALID_CLOSURES, help="How the task ended")
+    p_close.add_argument("--commit", default=None, help="With --as merged: the merge or squash commit hash on main")
+    p_close.add_argument("--by", dest="by_task", default=None, help="With --as superseded: the task that replaced this one")
+    p_close.add_argument("--note", default=None, help="Why (required with --as abandoned)")
 
     p_show = task_sub.add_parser("show", help="Show task summary with provenance and unknowns.")
     _add_common_options(p_show, suppress_defaults=True)
@@ -320,6 +330,12 @@ def _format_task_show(info: dict[str, Any]) -> str:
         )
         if vd.get("note"):
             lines.append(f"  note: {vd['note']}")
+    if info.get("closure"):
+        cl = info["closure"]
+        extra = "".join(f", {k} {cl[k]}" for k in ("commit", "by_task") if cl.get(k))
+        lines.append(f"Closure [{cl['provenance']}]: {cl['closed_as']}{extra} (recorded by {cl.get('actor') or 'unknown'} at {cl['at']}, seq={cl['seq']})")
+        if cl.get("note"):
+            lines.append(f"  note: {cl['note']}")
     lines.append("Not yet recorded / unknown [unknown]:")
     for item in info["unknowns"]:
         lines.append(f"  - {item}")
@@ -410,6 +426,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  events_file: {res['events_file']}")
                     if res["baseline_snapshot"]:
                         print(f"  baseline_snapshot: {res['baseline_snapshot']}")
+                    for warning in res["warnings"]:
+                        print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
             if args.task_command == "prompt":
@@ -487,6 +505,24 @@ def main(argv: list[str] | None = None) -> int:
                     _print_json(res)
                 else:
                     print(f"Recorded dispatch for {res['task_id']}: state={res['state']} (seq={res['seq']})")
+                for warning in res["warnings"]:
+                    print(f"warning: {warning}", file=sys.stderr)
+                return 0
+
+            if args.task_command == "close":
+                res = record_closure(
+                    store_dir,
+                    task_id=args.task_id,
+                    closed_as=args.closed_as,
+                    commit=args.commit,
+                    by_task=args.by_task,
+                    note=args.note,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                else:
+                    print(f"Recorded closure for {res['task_id']}: {res['closed_as']} (seq={res['seq']})")
                 for warning in res["warnings"]:
                     print(f"warning: {warning}", file=sys.stderr)
                 return 0
