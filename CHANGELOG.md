@@ -6,6 +6,8 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ### Fixed
 
+- Report parsing no longer inflates the count of unverified claims. A markdown table is one statement (its header and the number of rows), a fenced code block is one statement, and table separator lines, horizontal rules, labels that end with a colon and plain "none" lines are not counted. A line, row or code line that cites a run id still stays on its own. A real round reported 57 unverified claims, most of them table rows and separators.
+- `task handoff` prints "Dispatch with no prompt number" for a dispatch recorded without `--prompt`, not "Prompt None dispatch".
 - Writers to one task take turns. Every write that numbers a record or appends an event now takes a lock file (`.lock` in the task folder), so an executor and the owner writing to the same task at the same moment can no longer produce duplicate sequence numbers or overwrite a numbered file (a note, a run, a report). Writers to different tasks never wait for each other.
 
 ### Added
