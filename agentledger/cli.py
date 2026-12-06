@@ -30,7 +30,6 @@ from agentledger.store import (
     create_task,
     export_task,
     import_report,
-    list_tasks,
     record_diff,
     record_dispatch,
     record_note,
@@ -40,6 +39,7 @@ from agentledger.store import (
     resolve_store_dir,
     show_task,
 )
+from agentledger.board import board_rows, format_board, lane_warnings
 from agentledger.verify import check_report_text, verify_task
 
 
@@ -131,8 +131,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Also compare each recorded run with the current workspace (starts Git; never writes).",
     )
 
-    p_list = task_sub.add_parser("list", help="List tasks in the store.")
+    p_list = task_sub.add_parser("list", help="State board: every task with its phase, base commit, branch and who acts next.")
     _add_common_options(p_list, suppress_defaults=True)
+    p_list.add_argument("--open", action="store_true", dest="open_only", help="Leave out tasks whose verdict is accepted or rejected")
 
     p_verdict = task_sub.add_parser("verdict", help="Record a reviewer verdict for a task.")
     _add_common_options(p_verdict, suppress_defaults=True)
@@ -339,6 +340,7 @@ def _verify_detail_lines(res: dict, limit: int = 15) -> list[str]:
 
     lines = block("Reasons", list(res.get("reasons") or []))
     lines += block("Changed files not named in the report", list(res.get("unreported_changes") or []))
+    lines += block("Of these, changed by commits after the baseline (a stale baseline can cause this)", list(res.get("unreported_from_commits") or []))
     lines += block("Command or test lines with no run id", list(res.get("unrecorded_command_claims") or []))
     lines += block("Lines in the Files section that were not understood", list(res.get("skipped_file_lines") or []))
     return lines
@@ -479,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
                     executor=args.executor,
                     note=args.note,
                     actor=args.actor,
+                    repo=args.repo,
                 )
                 if args.json:
                     _print_json(res)
@@ -501,18 +504,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.task_command == "list":
-                items = list_tasks(store_dir)
+                items = board_rows(store_dir, open_only=args.open_only)
                 if args.json:
                     _print_json(items)
                 else:
                     if not items:
-                        print("No tasks recorded.")
-                    for item in items:
-                        print(
-                            f"{item['task_id']}  {item['title']}  "
-                            f"dispatch={item['dispatch_state']}  "
-                            f"snapshots={item['snapshots']} prompts={item['prompts']} reports={item['reports']}"
-                        )
+                        print("No tasks recorded." if not args.open_only else "No open tasks.")
+                    for line in format_board(items):
+                        print(line)
+                    for warning in lane_warnings(items):
+                        print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
             if args.task_command == "verdict":

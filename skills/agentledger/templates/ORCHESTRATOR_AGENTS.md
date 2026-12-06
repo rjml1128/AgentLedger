@@ -53,7 +53,7 @@ A rejected attempt: record why, in your own words, as a note (`--kind review`), 
 One lane is one folder, one branch and one executor. Never put two open tasks in the same folder: each task's snapshot, diff and scope check would see the other task's files, and the first task fails verification for work it did not do.
 
 - Make the second lane with Git's own worktrees, from the main clone: `git worktree add ..\<repo>-lane2 -b <branch> main`. A branch can be checked out in only one folder, so two lanes always mean two branches.
-- Open each executor on its own folder. Run every agentledger command for a task with `--repo <that task's folder>` (the ledger is shared, so `task list` shows the tasks of all lanes).
+- Open each executor on its own folder. Run every agentledger command for a task with `--repo <that task's folder>` (the ledger is shared, so `task list` shows the tasks of all lanes). `task list --open` is the board to check before you send a prompt: it shows each open task's phase, branch and who acts next, and warns when two open tasks share a branch.
 - Write the folder and the branch into the executor prompt and make its first command check them (`git rev-parse --show-toplevel`, `git branch --show-current`); it stops if they differ.
 - A correction or addition to work that is not committed yet is the next prompt of the same task, in the same lane, to the same executor. Start a new task only for work that is independent.
 - Each folder needs its own build output (`node_modules`, a Rust `target` folder, a virtual environment).
