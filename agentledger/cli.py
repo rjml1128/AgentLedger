@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,7 @@ from agentledger.store import (
     resolve_store_dir,
     show_task,
 )
-from agentledger.board import board_rows, format_board, lane_warnings
+from agentledger.board import board_rows, duplicate_title_warning, format_board, lane_warnings
 from agentledger.verify import check_report_text, verify_task
 
 
@@ -49,11 +50,21 @@ def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: b
     d_repo = argparse.SUPPRESS if suppress_defaults else "."
     d_store = argparse.SUPPRESS if suppress_defaults else None
     d_json = argparse.SUPPRESS if suppress_defaults else False
-    d_actor = argparse.SUPPRESS if suppress_defaults else "unknown"
+    d_actor = argparse.SUPPRESS if suppress_defaults else (os.environ.get("AGENTLEDGER_ACTOR") or "unknown")
     parser.add_argument("--repo", default=d_repo, help="Repository path (default: .)")
     parser.add_argument("--store", default=d_store, help="Override store directory path")
     parser.add_argument("--json", action="store_true", default=d_json, help="Emit JSON output")
-    parser.add_argument("--actor", default=d_actor, help="Actor name for recorded events (default: unknown)")
+    parser.add_argument("--actor", default=d_actor, help="Actor name for recorded events (default: $AGENTLEDGER_ACTOR, else unknown)")
+
+
+def _warn_no_actor(args: argparse.Namespace) -> None:
+    """Say so when a statement is recorded without a name: 'recorded by unknown' tells a later reader nothing."""
+    if getattr(args, "actor", "unknown") in (None, "unknown", ""):
+        print(
+            "warning: no actor given, so this is recorded as 'unknown'. Pass --actor NAME "
+            "(for example --actor owner) or set AGENTLEDGER_ACTOR once.",
+            file=sys.stderr,
+        )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -333,6 +344,8 @@ def _format_task_show(info: dict[str, Any]) -> str:
     if info.get("closure"):
         cl = info["closure"]
         extra = "".join(f", {k} {cl[k]}" for k in ("commit", "by_task") if cl.get(k))
+        if cl.get("commit_date"):
+            extra += f" (commit dated {cl['commit_date']} in git)"
         lines.append(f"Closure [{cl['provenance']}]: {cl['closed_as']}{extra} (recorded by {cl.get('actor') or 'unknown'} at {cl['at']}, seq={cl['seq']})")
         if cl.get("note"):
             lines.append(f"  note: {cl['note']}")
@@ -428,6 +441,9 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"  baseline_snapshot: {res['baseline_snapshot']}")
                     for warning in res["warnings"]:
                         print(f"warning: {warning}", file=sys.stderr)
+                    twin = duplicate_title_warning(store_dir, res["task_id"], args.title)
+                    if twin:
+                        print(f"warning: {twin}", file=sys.stderr)
                 return 0
 
             if args.task_command == "prompt":
@@ -449,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
                         + ("[expected hash verified]" if res["expected_sha256_verified"] else "[no expected hash given]")
                     )
                     print(SENSITIVE_DATA_NOTICE)
+                for warning in res.get("warnings", []):
+                    print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
             if args.task_command == "handoff":
@@ -488,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"Recorded {res['note_file']} (kind={res['kind']}, sha256={res['sha256']}, size={res['size']})")
                     print(SENSITIVE_DATA_NOTICE)
+                _warn_no_actor(args)
                 return 0
 
             if args.task_command == "dispatch":
@@ -518,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
                     by_task=args.by_task,
                     note=args.note,
                     actor=args.actor,
+                    repo=args.repo,
                 )
                 if args.json:
                     _print_json(res)
@@ -525,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Recorded closure for {res['task_id']}: {res['closed_as']} (seq={res['seq']})")
                 for warning in res["warnings"]:
                     print(f"warning: {warning}", file=sys.stderr)
+                _warn_no_actor(args)
                 return 0
 
             if args.task_command == "show":
@@ -689,6 +710,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Imported {res['report_file']} (sha256={res['sha256']}, size={res['size']})")
                 print(SENSITIVE_DATA_NOTICE)
+            _warn_no_actor(args)
             return 0
 
         raise StoreError("unknown command")

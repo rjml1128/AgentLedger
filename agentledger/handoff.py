@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from agentledger.snapshot import VERSION
+from agentledger.board import executors_seen
 from agentledger.store import StoreError, _read_events, _task_dir, decode_report_bytes, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
@@ -44,6 +45,8 @@ def _first_line(text: str) -> str:
 
 def _closure_sentence(closure: dict[str, Any]) -> str:
     extra = "".join(f", {k} {closure[k]}" for k in ("commit", "by_task") if closure.get(k))
+    if closure.get("commit_date"):
+        extra += f" (committed {closure['commit_date']} according to git; the closure may have been recorded later)"
     note = f" Note: {closure['note']}" if closure.get("note") else ""
     return (
         f"The task is closed as {closure['closed_as']}{extra} (recorded by {closure.get('actor') or 'unknown'} at {closure['at']}; "
@@ -61,6 +64,12 @@ def _next_action(info: dict[str, Any], events: list[dict[str, Any]] | None = Non
     verification, verdict = info.get("latest_verification"), info.get("latest_verdict")
     if not prompts:
         return "No prompt is recorded yet. Record the prompt that will be sent (`task prompt`)."
+    if not info["dispatch"]["by_prompt"] and events is not None and not reports and executors_seen(events):
+        return (
+            f"No dispatch is recorded, but commands were recorded by {', '.join(executors_seen(events))} after prompt "
+            f"{prompts[-1]['prompt_number']}: the executor appears to have started. Record the dispatch (`task dispatch --state attempted`) "
+            "once the owner confirms, and wait for the report."
+        )
     if not info["dispatch"]["by_prompt"]:
         return f"Prompt {prompts[-1]['prompt_number']} is recorded but not dispatched. Dispatch it (`task dispatch`) once the owner has sent it."
     if not reports:
@@ -108,6 +117,13 @@ def build_handoff(
     unverified = [n for n in notes if n["kind"] == "unverified"]
     add(f"- Gate notes: {len(gates)}" + (" (read them below; the tool does not track whether a gate was resolved)" if gates else ""))
     add(f"- Notes about what was not verified: {len(unverified)}" + (" (below)" if unverified else ""))
+    decisions = [n for n in notes if n["kind"] == "decision"]
+    add(f"- Decision notes: {len(decisions)}" + (" (owner decisions and outcomes recorded outside the evidence; read them below)" if decisions else " (decisions the owner made in chat are not here unless someone recorded them)"))
+    seen_hash: dict[str, int] = {}
+    for p in prompts:
+        first = seen_hash.setdefault(p["normalized_sha256"], p["prompt_number"])
+        if first != p["prompt_number"]:
+            add(f"- Prompt {p['prompt_number']} has the same content as prompt {first}: one of them may be a file recorded twice, so the prompt that was actually sent may be missing.")
     if reports and not diffs:
         add(f"- No diff is recorded. Run `agentledger diff {info['task_id']}` (with `--base main` if the work is already committed).")
     elif reports and diffs and diffs[-1]["at"] < reports[-1]["at"]:

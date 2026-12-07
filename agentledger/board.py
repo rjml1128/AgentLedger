@@ -39,6 +39,18 @@ def _last_end_snapshot_seq(events: list[dict[str, Any]]) -> int:
     return max(seqs) if seqs else 0
 
 
+def executors_seen(events: list[dict[str, Any]]) -> list[str]:
+    """Names that recorded command runs after the latest prompt (a sign the executor is working, whatever the dispatch says)."""
+    prompt_seq = _last_seq(events, "prompt_recorded")
+    names: list[str] = []
+    for e in events:
+        if e.get("type") == "command_run" and int(e.get("seq") or 0) > prompt_seq:
+            who = e.get("actor") or "unknown"
+            if who != "unknown" and who not in names:
+                names.append(who)
+    return names
+
+
 def derive_phase(events: list[dict[str, Any]], latest_verdict: str | None, latest_closure: str | None = None) -> str:
     """Name the phase of a task from the order of its recorded events.
 
@@ -63,13 +75,31 @@ def derive_phase(events: list[dict[str, Any]], latest_verdict: str | None, lates
         return "in-review" if verification_seq > report_seq else "needs-verify"
     if _last_end_snapshot_seq(events) > prompt_seq:
         return "report-pending"
-    if dispatch_seq > prompt_seq:
+    if dispatch_seq > prompt_seq or executors_seen(events):
         return "with-executor"
     return "prompt-ready"
 
 
-def _next_action_text(phase: str, closure: dict[str, Any] | None) -> str:
+def duplicate_title_warning(store_dir, task_id: str, title: str) -> str | None:
+    """Say so when another task that is still open has the same title (read-only)."""
+    wanted = " ".join(title.split()).casefold()
+    twins = [
+        f"{r['task_id']} ({r['phase']})"
+        for r in board_rows(store_dir)
+        if r["task_id"] != task_id and r["open"] and " ".join(r["title"].split()).casefold() == wanted
+    ]
+    if not twins:
+        return None
+    return (
+        f"another open task has the same title: {', '.join(twins)}. If this is a retry or a correction, it is the next prompt "
+        f"of that task, not a new task; close the extra one with `task close {task_id} --as abandoned --note WHY` if it was a mistake."
+    )
+
+
+def _next_action_text(phase: str, closure: dict[str, Any] | None, dispatch_missing: bool = False) -> str:
     text = _NEXT_ACTION[phase]
+    if phase == "with-executor" and dispatch_missing:
+        text = "executor: working (commands were recorded after the prompt but no dispatch is); the owner records the dispatch and imports the report when it arrives"
     if closure and phase == closure.get("closed_as"):
         if phase == "merged" and closure.get("commit"):
             text += f" (commit {closure['commit'][:7]})"
@@ -94,15 +124,20 @@ def board_rows(store_dir, *, open_only: bool = False) -> list[dict[str, Any]]:
         baselines = [s for s in info["snapshots"] if s["label"] == "baseline"]
         by_prompt = info["dispatch"]["by_prompt"]
         executor = next((d["executor"] for d in reversed(by_prompt) if d.get("executor")), None)
+        seen = executors_seen(events)
+        executor_from_runs = executor is None and bool(seen)
+        if executor_from_runs:
+            executor = seen[0]
         rows.append({
             "task_id": info["task_id"],
             "title": info["title"],
             "phase": phase,
-            "next_action": _next_action_text(phase, closure),
+            "next_action": _next_action_text(phase, closure, dispatch_missing=not by_prompt),
             "open": phase not in CLOSED_PHASES,
             "base_commit": info["base_commit"],
             "branch": baselines[-1].get("branch") if baselines else None,
             "executor": executor,
+            "executor_from_runs": executor_from_runs,
             "last_event_at": events[-1].get("at") if events else None,
             "dispatch_state": info["dispatch"]["current_state"],
             "snapshots": len(info["snapshots"]),
@@ -129,6 +164,8 @@ def format_board(rows: list[dict[str, Any]]) -> list[str]:
         base = (row["base_commit"] or "-")[:7]
         branch = row["branch"] or "-"
         who = f"  executor={row['executor']}" if row["executor"] else ""
+        if row.get("executor_from_runs"):
+            who += " (seen in runs; no dispatch recorded)"
         lines.append(f"{row['task_id']}  {row['phase']}  base={base}  branch={branch}{who}  {row['title']}")
         lines.append(f"    next: {row['next_action']}")
     return lines
