@@ -131,9 +131,10 @@ class BoardTests(unittest.TestCase):
             self.assertEqual(self.rows(repo)[stray]["phase"], "abandoned")
             self.start_work(repo, new)
             ok(self.cli(repo, "task", "verdict", new, "--verdict", "accepted", "--reviewer", "lead", "--note", "by hand"))
-            merged = self.cli(repo, "task", "close", new, "--as", "merged", "--commit", "ABCDEF1234567")
+            merged = self.cli(repo, "task", "close", new, "--as", "merged", "--commit", "ABCDEF1234567", "--actor", "owner")
             self.assertEqual(merged.returncode, 0, merged.stderr.decode())
-            self.assertNotIn("warning", merged.stderr.decode())
+            self.assertNotIn("no actor given", merged.stderr.decode())
+            self.assertIn("was not found in this repository", merged.stderr.decode())
             row = self.rows(repo)[new]
             self.assertEqual(row["phase"], "merged")
             self.assertEqual(row["closure"]["commit"], "abcdef1234567")

@@ -4,7 +4,17 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- `AGENTLEDGER_ACTOR` sets the default actor, and `task note`, `task close` and `report import` warn when no actor is given (the ledger showed "recorded by unknown" for every owner statement).
+- `task close --as merged --commit HASH` stores the commit's date from Git when the commit exists in the repository (a warning when it does not); `task show` and `task handoff` print it, so "merged at X, closure recorded at Y" is visible.
+- `task prompt` warns when the prompt has the same content as an earlier prompt of the task, and the handoff names such a pair.
+- The handoff prints "Decision notes: n" next to the gate and unverified note counts.
+- `task new` warns when another open task has the same title.
+
+### Changed
+
+- A task whose executor recorded command runs after the prompt, with no dispatch recorded, is shown as `with-executor` (executor named from the runs, marked as such) and the handoff says so, instead of "not dispatched".
 
 ## 1.2.0 - 2026-12-07
 

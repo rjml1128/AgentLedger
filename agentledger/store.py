@@ -567,6 +567,14 @@ def record_prompt(
             raise StoreError(
                 f"prompt SHA-256 mismatch: expected {expected}, got {normalized}; nothing was stored"
             )
+    warnings: list[str] = []
+    for earlier in _read_events(tdir):
+        if earlier.get("type") == "prompt_recorded" and earlier["data"].get("normalized_sha256") == normalized:
+            warnings.append(
+                f"this prompt has the same content as prompt {earlier['data'].get('prompt_number')} of this task. "
+                "If you meant a different file, record that one too; a repeated prompt hides the one that was actually sent."
+            )
+            break
     num, prompt_path = _next_numbered_path(tdir / "prompts", "prompt", ".md")
     _write_atomic_bytes(prompt_path, raw_bytes)
     sha256 = _sha256_bytes(raw_bytes)
@@ -596,6 +604,7 @@ def record_prompt(
         "expected_sha256_verified": expect_sha256 is not None,
         "size": size,
         "seq": event["seq"],
+        "warnings": warnings,
     }
 
 
@@ -752,6 +761,7 @@ def record_closure(
     by_task: str | None = None,
     note: str | None = None,
     actor: str = "unknown",
+    repo: str | Path | None = None,
 ) -> dict[str, Any]:
     """Record how a task ended outside the ledger: merged, superseded by another task, or abandoned.
 
@@ -783,6 +793,15 @@ def record_closure(
     data: dict[str, Any] = {"closed_as": closed_as}
     if commit:
         data["commit"] = commit.lower()
+        if repo is not None:
+            try:
+                shown = git(["-C", os.fspath(repo), "show", "-s", "--format=%cI", f"{commit}^{{commit}}"], check=False)
+            except (GitError, OSError):
+                shown = None
+            if shown is not None and shown.returncode == 0 and shown.stdout.strip():
+                data["commit_date"] = shown.stdout.decode("utf-8", errors="replace").strip()
+            else:
+                warnings.append(f"commit {commit[:7]} was not found in this repository, so its date is not recorded")
     if by_task:
         data["by_task"] = by_task
     if note and note.strip():
