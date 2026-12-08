@@ -11,9 +11,12 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 - `task prompt` warns when the prompt has the same content as an earlier prompt of the task, and the handoff names such a pair.
 - The handoff prints "Decision notes: n" next to the gate and unverified note counts.
 - `task new` warns when another open task has the same title.
+- `rules set NAME ...`, `rules show` and `rules clear` record the names of the files that hold the owner's standing rules; the handoff prints them, names an `AGENTS.md` or `CLAUDE.md` found in the repository, and says what the packet does not contain.
 
 ### Changed
 
+- The handoff packet is rebuilt: a two-minute summary first (read-this-first lines, a timeline of every recorded event in UTC with command runs grouped and labelled with the prompt they came after, the branch and any other task in flight on it, the closure, the files of the diff), then the evidence after a `Details` heading. `task handoff --short` prints only the summary. In the verification section, command claims with the same status and detail are printed once with the run ids that share them, and long lists of unverified claims show the first ten and the total. The diff file list appears once, in the summary.
+- The commit date stored by `task close --commit` is converted to UTC, like every other time in the ledger.
 - A task whose executor recorded command runs after the prompt, with no dispatch recorded, is shown as `with-executor` (executor named from the runs, marked as such) and the handoff says so, instead of "not dispatched".
 
 ## 1.2.0 - 2026-12-07

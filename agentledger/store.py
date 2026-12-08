@@ -799,7 +799,12 @@ def record_closure(
             except (GitError, OSError):
                 shown = None
             if shown is not None and shown.returncode == 0 and shown.stdout.strip():
-                data["commit_date"] = shown.stdout.decode("utf-8", errors="replace").strip()
+                raw_date = shown.stdout.decode("utf-8", errors="replace").strip()
+                try:
+                    raw_date = datetime.fromisoformat(raw_date).astimezone(timezone.utc).isoformat(timespec="seconds")
+                except ValueError:
+                    pass
+                data["commit_date"] = raw_date
             else:
                 warnings.append(f"commit {commit[:7]} was not found in this repository, so its date is not recorded")
     if by_task:
@@ -808,6 +813,42 @@ def record_closure(
         data["note"] = note.strip()
     event = _append_event(tdir, event_type="task_closed", actor=actor, provenance="reported", data=data)
     return {"task_id": task_id, "closed_as": closed_as, "seq": event["seq"], "warnings": warnings, **{k: v for k, v in data.items() if k != "closed_as"}}
+
+
+RULES_FILE = "rules.json"
+
+
+def get_rules(store_dir: Path) -> dict[str, Any] | None:
+    """The names of the files that hold the owner's standing rules, as the owner recorded them (None if never set)."""
+    path = Path(store_dir) / RULES_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("names"), list) else None
+
+
+def set_rules(store_dir: Path, *, names: list[str], actor: str = "unknown") -> dict[str, Any]:
+    """Record the names (not the content) of the files with the owner's standing rules, for the handoff packet."""
+    cleaned = [" ".join(n.split()) for n in names if n and n.strip()]
+    if not cleaned:
+        raise StoreError("give at least one file or folder name; nothing was stored")
+    if len(cleaned) > 20 or any(len(n) > 200 for n in cleaned):
+        raise StoreError("at most 20 names of at most 200 characters; nothing was stored")
+    ensure_store(store_dir)
+    record = {"names": cleaned, "set_at": _utc_now(), "set_by": actor}
+    _write_atomic_json(Path(store_dir) / RULES_FILE, record)
+    return record
+
+
+def clear_rules(store_dir: Path) -> bool:
+    path = Path(store_dir) / RULES_FILE
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
 
 
 @_locked
