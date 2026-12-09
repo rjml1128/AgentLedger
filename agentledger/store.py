@@ -31,6 +31,7 @@ STORE_VERSION = 1
 VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
+MAX_PROMPT_REASON_CHARS = 300
 VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other")
 VALID_CLOSURES = ("merged", "superseded", "abandoned")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
@@ -551,6 +552,7 @@ def record_prompt(
     raw_bytes: bytes,
     actor: str = "unknown",
     expect_sha256: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Store exact prompt bytes without newline normalization and record sha256.
 
@@ -567,6 +569,9 @@ def record_prompt(
             raise StoreError(
                 f"prompt SHA-256 mismatch: expected {expected}, got {normalized}; nothing was stored"
             )
+    cleaned_reason = " ".join(reason.split()) if reason else ""
+    if len(cleaned_reason) > MAX_PROMPT_REASON_CHARS:
+        raise StoreError(f"--reason is at most {MAX_PROMPT_REASON_CHARS} characters; nothing was stored")
     warnings: list[str] = []
     for earlier in _read_events(tdir):
         if earlier.get("type") == "prompt_recorded" and earlier["data"].get("normalized_sha256") == normalized:
@@ -588,6 +593,8 @@ def record_prompt(
     }
     if expect_sha256 is not None:
         data["expected_sha256_verified"] = True
+    if cleaned_reason:
+        data["reason"] = cleaned_reason
     event = _append_event(
         tdir,
         event_type="prompt_recorded",
@@ -834,15 +841,22 @@ def get_rules(store_dir: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) and isinstance(data.get("names"), list) else None
 
 
-def set_rules(store_dir: Path, *, names: list[str], actor: str = "unknown") -> dict[str, Any]:
-    """Record the names (not the content) of the files with the owner's standing rules, for the handoff packet."""
+def set_rules(store_dir: Path, *, names: list[str], outside: list[str] | None = None, actor: str = "unknown") -> dict[str, Any]:
+    """Record where the owner's standing rules live, for the handoff packet.
+
+    ``names`` are files or folders in the repository (names only, never their content). ``outside`` are free-text
+    entries for rules that are not in the repository, for example "planner's Claude Project memory: commit trailers".
+    """
     cleaned = [" ".join(n.split()) for n in names if n and n.strip()]
-    if not cleaned:
-        raise StoreError("give at least one file or folder name; nothing was stored")
+    cleaned_outside = [" ".join(n.split()) for n in (outside or []) if n and n.strip()]
+    if not cleaned and not cleaned_outside:
+        raise StoreError("give at least one file or folder name, or one --outside entry; nothing was stored")
     if len(cleaned) > 20 or any(len(n) > 200 for n in cleaned):
         raise StoreError("at most 20 names of at most 200 characters; nothing was stored")
+    if len(cleaned_outside) > 10 or any(len(n) > 300 for n in cleaned_outside):
+        raise StoreError("at most 10 --outside entries of at most 300 characters; nothing was stored")
     ensure_store(store_dir)
-    record = {"names": cleaned, "set_at": _utc_now(), "set_by": actor}
+    record = {"names": cleaned, "outside": cleaned_outside, "set_at": _utc_now(), "set_by": actor}
     _write_atomic_json(Path(store_dir) / RULES_FILE, record)
     return record
 
@@ -998,6 +1012,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
             "normalized_sha256": e["data"].get("normalized_sha256"),
             "expected_sha256_verified": bool(e["data"].get("expected_sha256_verified")),
             "size": e["data"]["size"],
+            "reason": e["data"].get("reason"),
             "at": e["at"],
             "provenance": e["provenance"],
         }

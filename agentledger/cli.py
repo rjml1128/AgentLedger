@@ -100,6 +100,10 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_options(p_prompt, suppress_defaults=True)
     p_prompt.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
     p_prompt.add_argument(
+        "--reason", default=None, metavar="TEXT",
+        help="Why this prompt exists, in one sentence (for example: the reviewer found a state-reset bug in the diff). Shown in the handoff packet as reported.",
+    )
+    p_prompt.add_argument(
         "--expect-sha256", default=None, metavar="HASH",
         help="Refuse to store the prompt unless its SHA-256 (CRLF as LF, trailing newlines removed) equals HASH",
     )
@@ -223,7 +227,11 @@ def _build_parser() -> argparse.ArgumentParser:
     rules_sub = rules_parser.add_subparsers(dest="rules_command", required=True)
     p_rules_set = rules_sub.add_parser("set", help="Record the names (not the content) of the rules files, for example AGENTS.md docs/governing/")
     _add_common_options(p_rules_set, suppress_defaults=True)
-    p_rules_set.add_argument("names", nargs="+", help="File or folder names, as the owner would give them to a newcomer")
+    p_rules_set.add_argument("names", nargs="*", help="File or folder names in the repository, as the owner would give them to a newcomer")
+    p_rules_set.add_argument(
+        "--outside", action="append", default=None, metavar="TEXT",
+        help="Standing rules that are NOT in the repository, in plain words (repeat for more), for example: \"planner's Claude Project memory: commit trailers\"",
+    )
     p_rules_show = rules_sub.add_parser("show", help="Print the recorded names")
     _add_common_options(p_rules_show, suppress_defaults=True)
     p_rules_clear = rules_sub.add_parser("clear", help="Forget the recorded names")
@@ -308,6 +316,8 @@ def _format_task_show(info: dict[str, Any]) -> str:
         )
         normalized = f" normalized_sha256={p['normalized_sha256']}" if p.get("normalized_sha256") else ""
         lines.append(f"  - {p['filename']} sha256={p['sha256']}{normalized} ({p['size']} bytes) [{p['provenance']}; {check}]")
+        if p.get("reason"):
+            lines.append(f"      reason [reported]: {p['reason']}")
     lines.append(f"Snapshots [observed]: {len(info['snapshots'])}")
     for s in info["snapshots"]:
         counts = s.get("change_counts") or {}
@@ -436,8 +446,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "rules":
             if args.rules_command == "set":
-                rec = set_rules(store_dir, names=args.names, actor=args.actor)
-                print(json.dumps(rec, ensure_ascii=True) if args.json else f"Recorded rules files: {'; '.join(rec['names'])}")
+                rec = set_rules(store_dir, names=args.names, outside=args.outside, actor=args.actor)
+                if args.json:
+                    print(json.dumps(rec, ensure_ascii=True))
+                else:
+                    print(f"Recorded rules files: {'; '.join(rec['names']) or '(none)'}")
+                    if rec["outside"]:
+                        print(f"Recorded rules outside the repository: {'; '.join(rec['outside'])}")
                 _warn_no_actor(args)
                 return 0
             if args.rules_command == "show":
@@ -445,7 +460,9 @@ def main(argv: list[str] | None = None) -> int:
                 if args.json:
                     _print_json(rec or {"names": []})
                 elif rec:
-                    print(f"Rules files (recorded by {rec.get('set_by') or 'unknown'} at {rec.get('set_at')}): {'; '.join(rec['names'])}")
+                    print(f"Rules files (recorded by {rec.get('set_by') or 'unknown'} at {rec.get('set_at')}): {'; '.join(rec['names']) or '(none)'}")
+                    if rec.get("outside"):
+                        print(f"Rules outside the repository: {'; '.join(rec['outside'])}")
                 else:
                     print("No rules files are recorded. Use: rules set NAME ...")
                 return 0
@@ -490,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
                     raw_bytes=raw,
                     actor=args.actor,
                     expect_sha256=args.expect_sha256,
+                    reason=args.reason,
                 )
                 if args.json:
                     _print_json(res)

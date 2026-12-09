@@ -112,7 +112,7 @@ class PacketTests(unittest.TestCase):
             self.assertIn("## Timeline", text)
             self.assertIn("## Files in the latest diff", text)
             self.assertNotIn("# Details", text)
-            self.assertNotIn("second prompt", text)
+            self.assertNotIn("```\nsecond prompt", text)
             self.assertIn("[short packet:", text)
             self.assertLess(len(text), len(ok(self.cli(repo, "task", "handoff", tid))))
 
@@ -121,16 +121,16 @@ class PacketTests(unittest.TestCase):
             repo = init_repo(Path(tmp) / "repo")
             tid = self.make_task(repo)
             before = ok(self.cli(repo, "task", "handoff", tid))
-            self.assertIn("No file with the owner's standing rules is named in this ledger", before)
+            self.assertIn("No standing rules are named in this ledger", before)
             self.assertIn("does not contain the owner's standing preferences", before)
             self.assertIn("rules of that task unless the owner's rules files say", before)
             ok(self.cli(repo, "rules", "set", "AGENTS.md", "docs/governing/"))
             self.assertIn("AGENTS.md; docs/governing/", ok(self.cli(repo, "rules", "show")))
             after = ok(self.cli(repo, "task", "handoff", tid))
-            self.assertIn("(names only, recorded by owner): AGENTS.md; docs/governing/", after)
-            self.assertNotIn("No file with the owner's standing rules", after)
+            self.assertIn("In the repository (names only, recorded by owner): AGENTS.md; docs/governing/", after)
+            self.assertNotIn("No standing rules are named in this ledger", after)
             self.assertIn("Cleared.", ok(self.cli(repo, "rules", "clear")))
-            self.assertIn("No file with the owner's standing rules", ok(self.cli(repo, "task", "handoff", tid)))
+            self.assertIn("No standing rules are named in this ledger", ok(self.cli(repo, "task", "handoff", tid)))
 
     def test_rules_set_needs_a_name_and_warns_without_actor(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

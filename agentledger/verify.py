@@ -447,6 +447,7 @@ def _evaluate_command_claims(
             if tail is None:
                 entry.update(
                     status="contradicted",
+                    format_mismatch=True,
                     detail="the claim does not start with the command the cited run recorded: " + " ".join(argv)
                     + " (start the line with the command exactly as it was run, quotes aside, and cite one command per line)",
                 )
@@ -894,7 +895,10 @@ def verify_task(
         if scope_violations:
             reasons.append(f"{len(scope_violations)} scope violation(s)")
         for e in command_contradictions:
-            reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
+            if e.get("format_mismatch"):
+                reasons.append(f"command claim has the wrong format ({e['run_id']}): {e['detail']}")
+            else:
+                reasons.append(f"command claim contradicted ({e['run_id']}): {e['detail']}")
         for e in check_failures:
             reasons.append(f"required check failed ({e['run_id']}): {e['check']}: {e['detail']}")
     elif ambiguous_preexisting or scope_unknown or dirty_unchanged_claims or operation_flags or command_flags or check_flags or unrecorded_command_claims or unreported_changes:
@@ -941,6 +945,7 @@ def verify_task(
         "command_claims_stale_or_unknown": len(command_flags),
         "command_claims_unrecorded": len(unrecorded_command_claims),
         "command_claims_contradicted": len(command_contradictions),
+        "command_claims_format_mismatch": sum(1 for e in command_contradictions if e.get("format_mismatch")),
     }
     if required:
         counts.update({
