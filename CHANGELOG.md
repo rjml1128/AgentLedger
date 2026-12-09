@@ -4,6 +4,12 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.3.0 - 2026-12-09
+
+Better handovers and a more honest ledger, from the second handover test (a fresh chat read a real task packet) and the review by the RecordFlow Desktop orchestrator. No change to the snapshot file format (schema stays 0.2.0).
+
 ### Added
 
 - `AGENTLEDGER_ACTOR` sets the default actor, and `task note`, `task close` and `report import` warn when no actor is given (the ledger showed "recorded by unknown" for every owner statement).
@@ -18,6 +24,10 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 - The handoff packet is rebuilt: a two-minute summary first (read-this-first lines, a timeline of every recorded event in UTC with command runs grouped and labelled with the prompt they came after, the branch and any other task in flight on it, the closure, the files of the diff), then the evidence after a `Details` heading. `task handoff --short` prints only the summary. In the verification section, command claims with the same status and detail are printed once with the run ids that share them, and long lists of unverified claims show the first ten and the total. The diff file list appears once, in the summary. The summary also lists the first line of each gate, unverified and decision note (up to eight), so a reader of `--short` sees what the owner decided; the short packet no longer points at sections it leaves out; closure dates recorded earlier with a local offset are shown in UTC.
 - The commit date stored by `task close --commit` is converted to UTC, like every other time in the ledger.
 - A task whose executor recorded command runs after the prompt, with no dispatch recorded, is shown as `with-executor` (executor named from the runs, marked as such) and the handoff says so, instead of "not dispatched".
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`). The ledger still cannot see GitHub (pull requests, CI, merges): a merge is known only if someone records it with `task close` or a note. The packet's timeline and prompt labels are derived from the order of recorded events; a prompt that was sent but never recorded is not visible.
 
 ## 1.2.0 - 2026-12-07
 
