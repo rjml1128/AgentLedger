@@ -20,6 +20,7 @@ from agentledger.runs import (
 )
 from agentledger.snapshot import GitError
 from agentledger.store import (
+    _git_date_to_utc,
     decode_report_bytes,
     EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
@@ -361,7 +362,7 @@ def _format_task_show(info: dict[str, Any]) -> str:
         cl = info["closure"]
         extra = "".join(f", {k} {cl[k]}" for k in ("commit", "by_task") if cl.get(k))
         if cl.get("commit_date"):
-            extra += f" (commit dated {cl['commit_date']} in git)"
+            extra += f" (commit dated {_git_date_to_utc(cl['commit_date'])} in git)"
         lines.append(f"Closure [{cl['provenance']}]: {cl['closed_as']}{extra} (recorded by {cl.get('actor') or 'unknown'} at {cl['at']}, seq={cl['seq']})")
         if cl.get("note"):
             lines.append(f"  note: {cl['note']}")
