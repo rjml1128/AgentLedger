@@ -15,7 +15,7 @@ from typing import Any
 
 from agentledger.snapshot import VERSION
 from agentledger.board import board_rows, executors_seen
-from agentledger.store import StoreError, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
+from agentledger.store import StoreError, _git_date_to_utc, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
 
@@ -46,7 +46,7 @@ def _first_line(text: str) -> str:
 def _closure_sentence(closure: dict[str, Any]) -> str:
     extra = "".join(f", {k} {closure[k]}" for k in ("commit", "by_task") if closure.get(k))
     if closure.get("commit_date"):
-        extra += f" (committed {closure['commit_date']} according to git; the closure may have been recorded later)"
+        extra += f" (committed {_git_date_to_utc(closure['commit_date'])} according to git; the closure may have been recorded later)"
     note = f" Note: {closure['note']}" if closure.get("note") else ""
     return (
         f"The task is closed as {closure['closed_as']}{extra} (recorded by {closure.get('actor') or 'unknown'} at {closure['at']}; "
@@ -152,7 +152,7 @@ def timeline_lines(events: list[dict[str, Any]]) -> list[str]:
             text = f"note {d.get('filename')} [{d.get('kind')}] by {who}"
         elif kind == "task_closed":
             extra = f", commit {d['commit']}" if d.get("commit") else ""
-            extra += f" (committed {d['commit_date']})" if d.get("commit_date") else ""
+            extra += f" (committed {_git_date_to_utc(d['commit_date'])})" if d.get("commit_date") else ""
             text = f"closed as {d.get('closed_as')}{extra}, recorded by {who}"
         else:
             text = f"{kind} by {who}"
@@ -282,22 +282,32 @@ def build_handoff(
 
     add(f"# Handoff: {info['task_id']} - {info['title']}")
     add("")
+    where = "in the full packet (run without --short)" if short else "below"
     add(
         f"Generated {datetime.now(timezone.utc).isoformat(timespec='seconds')} by agentledger {VERSION}. This is a text copy of a local ledger; "
         "the ledger on the owner's computer is the source of truth. It contains prompts, reports and diffs: review it before sharing. "
-        "The first sections (up to \"Details\") are the two-minute summary; everything after them is the evidence."
+        + (
+            "This is the SHORT packet: the two-minute summary only, without prompts, reports, notes in full, verification or diff text."
+            if short
+            else "The first sections (up to \"Details\") are the two-minute summary; everything after them is the evidence."
+        )
     )
     add("")
     add("## Read this first")
     add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, events)}")
     add("- The ledger does not see GitHub: whether a pull request was opened, CI passed or the work was merged is not recorded here unless a note says so. Ask the owner, and record the answer as a note (`task note --kind decision`).")
-    add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes below first.")
+    add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes " + where + " first.")
     gates = [n for n in notes if n["kind"] == "gate"]
     unverified = [n for n in notes if n["kind"] == "unverified"]
-    add(f"- Gate notes: {len(gates)}" + (" (read them below; the tool does not track whether a gate was resolved)" if gates else ""))
-    add(f"- Notes about what was not verified: {len(unverified)}" + (" (below)" if unverified else ""))
+    add(f"- Gate notes: {len(gates)}" + (f" (read them {where}; the tool does not track whether a gate was resolved)" if gates else ""))
+    add(f"- Notes about what was not verified: {len(unverified)}" + (f" ({where})" if unverified else ""))
     decisions = [n for n in notes if n["kind"] == "decision"]
-    add(f"- Decision notes: {len(decisions)}" + (" (owner decisions and outcomes recorded outside the evidence; read them below)" if decisions else " (decisions the owner made in chat are not here unless someone recorded them)"))
+    add(f"- Decision notes: {len(decisions)}" + (f" (owner decisions and outcomes recorded outside the evidence; first lines just below, full text {where})" if decisions else " (decisions the owner made in chat are not here unless someone recorded them)"))
+    digest = [n for n in notes if n["kind"] in ("gate", "unverified", "decision")]
+    for n in digest[:8]:
+        add(f"  - {n['filename']} [{n['kind']}] by {n.get('actor') or 'unknown'}: {_first_line(_read_text(tdir / 'notes' / n['filename']))}")
+    if len(digest) > 8:
+        add(f"  - [{len(digest) - 8} more gate, unverified or decision notes not shown here]")
     seen_hash: dict[str, int] = {}
     for p in prompts:
         first = seen_hash.setdefault(p["normalized_sha256"], p["prompt_number"])
@@ -337,7 +347,7 @@ def build_handoff(
         add("- Latest verdict: none")
     closure = info.get("closure")
     if closure:
-        add(f"- Closure [reported]: {closure['closed_as']}" + (f", commit {closure['commit']}" if closure.get("commit") else "") + (f" (committed {closure['commit_date']})" if closure.get("commit_date") else "") + f", recorded by {closure.get('actor') or 'unknown'} at {closure['at']}")
+        add(f"- Closure [reported]: {closure['closed_as']}" + (f", commit {closure['commit']}" if closure.get("commit") else "") + (f" (committed {_git_date_to_utc(closure['commit_date'])})" if closure.get("commit_date") else "") + f", recorded by {closure.get('actor') or 'unknown'} at {closure['at']}")
     if info["unknowns"]:
         add("- Unknowns:")
         out.extend(f"  - {u}" for u in info["unknowns"])
