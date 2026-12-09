@@ -12,6 +12,7 @@ Copy this into the project's `AGENTS.md` (and have `CLAUDE.md` point to it) and 
 2. Ask the owner for the handoff packet of every task that is not closed (`agentledger task handoff TASK-ID --out handoff.md`; the owner attaches the file, because a long paste can be cut in the middle). Without it you do not know the open task, the last prompt or why an attempt was rejected.
 3. Do not give a verdict and do not write the next prompt before you have read the latest prompt, report, diff and notes in the packet. If something is missing, say what, and ask for it.
 4. Say in one sentence what you understand the state to be, and let the owner correct it.
+5. Before you trust the packet, ask yourself what it cannot tell you, and ask the owner: is anything else in flight on the same branch or folder and is the working tree clean; was any prompt sent to an executor without being recorded; who runs git, who commits and who pushes; what must the executor never touch; which report claims the ledger cannot check, and do any matter; what did the owner decide aloud that is not in a note. The owner records the names of the rules files once with `agentledger rules set NAME ...`; the packet prints them.
 
 ## Writing an executor prompt
 Always include, in this order (add what this project learned, `<project-specific rules>`):

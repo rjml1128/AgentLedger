@@ -29,8 +29,10 @@ from agentledger.store import (
     VALID_NOTE_KINDS,
     VALID_SNAPSHOT_LABELS,
     VALID_VERDICTS,
+    clear_rules,
     create_task,
     export_task,
+    get_rules,
     import_report,
     record_diff,
     record_closure,
@@ -40,6 +42,7 @@ from agentledger.store import (
     record_snapshot,
     record_verdict,
     resolve_store_dir,
+    set_rules,
     show_task,
 )
 from agentledger.board import board_rows, duplicate_title_warning, format_board, lane_warnings
@@ -122,6 +125,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_handoff.add_argument("--out", default=None, help="Write the packet to this file as UTF-8 instead of printing it")
     p_handoff.add_argument("--full", action="store_true", help="Include every prompt and report in full, not only the latest")
     p_handoff.add_argument("--no-diff", action="store_true", help="Leave the diff text out (the stat stays)")
+    p_handoff.add_argument("--short", action="store_true", help="Only the summary part: read-this-first, timeline, state and the changed files (no prompts, reports, notes or diff text)")
     p_handoff.add_argument(
         "--max-diff-chars", type=int, default=DEFAULT_MAX_DIFF_CHARS,
         help="Leave the diff text out when it is longer than this (default: 100000)",
@@ -211,6 +215,18 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_options(p_export, suppress_defaults=True)
     p_export.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
     p_export.add_argument("--out", default=None, help="Output zip file path")
+
+    # rules ...
+    rules_parser = subparsers.add_parser("rules", help="Name the files that hold the owner's standing rules (shown in every handoff packet).")
+    _add_common_options(rules_parser, suppress_defaults=True)
+    rules_sub = rules_parser.add_subparsers(dest="rules_command", required=True)
+    p_rules_set = rules_sub.add_parser("set", help="Record the names (not the content) of the rules files, for example AGENTS.md docs/governing/")
+    _add_common_options(p_rules_set, suppress_defaults=True)
+    p_rules_set.add_argument("names", nargs="+", help="File or folder names, as the owner would give them to a newcomer")
+    p_rules_show = rules_sub.add_parser("show", help="Print the recorded names")
+    _add_common_options(p_rules_show, suppress_defaults=True)
+    p_rules_clear = rules_sub.add_parser("clear", help="Forget the recorded names")
+    _add_common_options(p_rules_clear, suppress_defaults=True)
 
     # report ...
     report_parser = subparsers.add_parser("report", help="Manage executor/human reports.")
@@ -417,6 +433,25 @@ def main(argv: list[str] | None = None) -> int:
 
         store_dir = resolve_store_dir(args.repo, args.store)
 
+        if args.command == "rules":
+            if args.rules_command == "set":
+                rec = set_rules(store_dir, names=args.names, actor=args.actor)
+                print(json.dumps(rec, ensure_ascii=True) if args.json else f"Recorded rules files: {'; '.join(rec['names'])}")
+                _warn_no_actor(args)
+                return 0
+            if args.rules_command == "show":
+                rec = get_rules(store_dir)
+                if args.json:
+                    _print_json(rec or {"names": []})
+                elif rec:
+                    print(f"Rules files (recorded by {rec.get('set_by') or 'unknown'} at {rec.get('set_at')}): {'; '.join(rec['names'])}")
+                else:
+                    print("No rules files are recorded. Use: rules set NAME ...")
+                return 0
+            removed = clear_rules(store_dir)
+            print("Cleared." if removed else "Nothing was recorded.")
+            return 0
+
         if args.command == "task":
             if args.task_command == "new":
                 res = create_task(
@@ -476,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
                     full=args.full,
                     include_diff=not args.no_diff,
                     max_diff_chars=args.max_diff_chars,
+                    repo=args.repo,
+                    short=args.short,
                 )
                 if args.out:
                     out_path = Path(args.out)

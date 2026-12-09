@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from agentledger.snapshot import VERSION
-from agentledger.board import executors_seen
-from agentledger.store import StoreError, _read_events, _task_dir, decode_report_bytes, show_task
+from agentledger.board import board_rows, executors_seen
+from agentledger.store import StoreError, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
 
@@ -88,6 +88,181 @@ def _next_action(info: dict[str, Any], events: list[dict[str, Any]] | None = Non
     )
 
 
+_RULES_FILES_IN_REPO = ("AGENTS.md", "CLAUDE.md")
+_MAX_LISTED_CLAIMS = 10
+
+
+def _stamp(event: dict[str, Any]) -> str:
+    return str(event.get("at") or "")[:16].replace("T", " ") + " UTC"
+
+
+def _prompt_before(events: list[dict[str, Any]], seq: int) -> int | None:
+    """The number of the latest prompt recorded before the event with this seq (derived from the order of events)."""
+    found = None
+    for e in events:
+        if int(e.get("seq") or 0) >= seq:
+            break
+        if e.get("type") == "prompt_recorded":
+            found = e["data"].get("prompt_number")
+    return found
+
+
+def _after(prompt_number: int | None) -> str:
+    return f" (after prompt {prompt_number})" if prompt_number is not None else ""
+
+
+def timeline_lines(events: list[dict[str, Any]]) -> list[str]:
+    """One compact line per recorded event, in order; consecutive command runs by one actor are one line."""
+    lines: list[str] = []
+    current: int | None = None
+    i = 0
+    while i < len(events):
+        e = events[i]
+        kind, d, who = e.get("type"), e.get("data") or {}, e.get("actor") or "unknown"
+        when = _stamp(e)
+        if kind == "command_run":
+            group = [e]
+            while i + 1 < len(events) and events[i + 1].get("type") == "command_run" and (events[i + 1].get("actor") or "unknown") == who:
+                i += 1
+                group.append(events[i])
+            exits = sorted({str(g["data"].get("exit_code")) for g in group})
+            first, last = group[0]["data"].get("run_id"), group[-1]["data"].get("run_id")
+            span = f"{first}" if len(group) == 1 else f"{first} to {last}"
+            lines.append(f"- {when}  {len(group)} command run(s) {span} by {who}, exit code(s) {', '.join(exits)}{_after(current)}")
+            i += 1
+            continue
+        if kind == "task_created":
+            text = f"task created by {who}"
+        elif kind == "prompt_recorded":
+            current = d.get("prompt_number")
+            text = f"prompt {current} recorded by {who} (hash {str(d.get('normalized_sha256') or '')[:12]})"
+        elif kind == "dispatch_recorded":
+            text = f"dispatch {d.get('state')}" + (f" for prompt {d['prompt_number']}" if d.get("prompt_number") is not None else " (no prompt number)") + (f", executor {d['executor']}" if d.get("executor") else "") + f", recorded by {who}"
+        elif kind == "snapshot_recorded":
+            text = f"{d.get('label')} snapshot{_after(current) if d.get('label') != 'baseline' else ''}"
+        elif kind == "report_imported":
+            text = f"report {d.get('report_number')} imported by {who}{_after(current)}"
+        elif kind == "diff_captured":
+            text = f"diff captured ({d.get('file_count')} file(s)){_after(current)}"
+        elif kind == "verification_recorded":
+            text = f"{d.get('verification_id')}: ceiling {d.get('mechanical_ceiling')}"
+        elif kind == "verdict_recorded":
+            text = f"verdict {d.get('verdict')} by {d.get('reviewer')} (recorded by {who})"
+        elif kind == "note_recorded":
+            text = f"note {d.get('filename')} [{d.get('kind')}] by {who}"
+        elif kind == "task_closed":
+            extra = f", commit {d['commit']}" if d.get("commit") else ""
+            extra += f" (committed {d['commit_date']})" if d.get("commit_date") else ""
+            text = f"closed as {d.get('closed_as')}{extra}, recorded by {who}"
+        else:
+            text = f"{kind} by {who}"
+        lines.append(f"- {when}  {text}")
+        i += 1
+    return lines
+
+
+def _cap_bullets(lines: list[str], limit: int, what: str) -> list[str]:
+    bullets = [n for n, line in enumerate(lines) if line.startswith("- ") and line != "- (none)"]
+    if len(bullets) <= limit:
+        return lines
+    cut = bullets[limit]
+    end = bullets[-1] + 1
+    return lines[:cut] + [f"- [{len(bullets) - limit} more {what} not shown here (total {len(bullets)}); the full list is in the ledger's verification file]"] + lines[end:]
+
+
+def collapse_verification(md: str) -> str:
+    """Shorten a stored verification report for the packet without hiding counts.
+
+    Command claims whose status and detail repeat are printed once with the run ids that share them; long lists of
+    unverified claims show the first few and the total.
+    """
+    out: list[str] = []
+    section: list[str] = []
+    title = ""
+
+    def flush() -> None:
+        nonlocal section
+        if title.startswith("## Command Claims With Recorded Runs"):
+            out.extend(_group_command_claims(section))
+        elif title.startswith("## Unverified Non-File Claims"):
+            out.extend(_cap_bullets(section, _MAX_LISTED_CLAIMS, "unverified claims"))
+        elif title.startswith("## Command Or Test Claims With No Run Id"):
+            out.extend(_cap_bullets(section, _MAX_LISTED_CLAIMS, "claims without a run id"))
+        else:
+            out.extend(section)
+        section = []
+
+    for line in md.split("\n"):
+        if line.startswith("## "):
+            flush()
+            title = line
+            out.append(line)
+        elif title:
+            section.append(line)
+        else:
+            out.append(line)
+    flush()
+    return "\n".join(out)
+
+
+_CLAIM_RE = re.compile(r"^- (run-\d+) (.+?): \*\*(\w+)\*\* - (.*?) \(claim: (.*)\)$")
+
+
+def _group_command_claims(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    groups: dict[tuple[str, str], list[str]] = {}
+    order: list[tuple[str, str]] = []
+    first_line: dict[tuple[str, str], str] = {}
+    other: list[str] = []
+    for line in lines:
+        m = _CLAIM_RE.match(line)
+        if not m:
+            other.append(line)
+            continue
+        key = (m.group(3), m.group(4))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+            first_line[key] = line
+        groups[key].append(m.group(1))
+    for key in order:
+        out.append(first_line[key])
+        if len(groups[key]) > 1:
+            out.append(f"  - same status and detail for {len(groups[key]) - 1} more claim(s): {', '.join(groups[key][1:])}")
+    return out + other
+
+
+def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
+    rules = get_rules(store_dir)
+    names = list(rules["names"]) if rules else []
+    found = [n for n in _RULES_FILES_IN_REPO if repo is not None and (Path(repo) / n).is_file() and n not in names]
+    lines: list[str] = []
+    if names:
+        lines.append(f"- Where the owner's standing rules live (names only, recorded by {rules.get('set_by') or 'unknown'}): {'; '.join(names)}. Ask the owner for these files before you continue.")
+    else:
+        lines.append("- No file with the owner's standing rules is named in this ledger (`agentledger rules set NAME ...` records the names). Ask the owner whether the project has one.")
+    if found:
+        lines.append(f"- Found in the repository folder: {', '.join(found)}. Ask the owner for it.")
+    lines.append(
+        "- This packet does not contain the owner's standing preferences, the project's decisions, the repository's rules or any other task. "
+        "Rules written in a prompt's RULES section are rules of that task unless the owner's rules files say they are standing."
+    )
+    return lines
+
+
+def _lane_line(store_dir: Path, task_id: str) -> str | None:
+    try:
+        row = next((r for r in board_rows(store_dir) if r["task_id"] == task_id), None)
+    except (StoreError, OSError):
+        return None
+    if row is None or not row.get("branch"):
+        return None
+    others = row.get("shares_branch_with") or []
+    if others:
+        return f"- Branch {row['branch']} is shared by tasks in flight: {', '.join(others)}. Their changes may be mixed into this task's diff."
+    return f"- Branch {row['branch']} (from the baseline snapshot): no other task in flight is recorded on it. Whether the working tree is clean is not recorded here; check `git status`."
+
+
 def build_handoff(
     store_dir: Path,
     *,
@@ -95,9 +270,12 @@ def build_handoff(
     full: bool = False,
     include_diff: bool = True,
     max_diff_chars: int = DEFAULT_MAX_DIFF_CHARS,
+    repo: str | Path | None = None,
+    short: bool = False,
 ) -> str:
     info = show_task(store_dir, task_id=task_id)
     tdir = _task_dir(store_dir, task_id)
+    events = _read_events(tdir)
     prompts, reports, notes, diffs = info["prompts"], info["reports"], info["notes"], info["diffs"]
     out: list[str] = []
     add = out.append
@@ -106,11 +284,12 @@ def build_handoff(
     add("")
     add(
         f"Generated {datetime.now(timezone.utc).isoformat(timespec='seconds')} by agentledger {VERSION}. This is a text copy of a local ledger; "
-        "the ledger on the owner's computer is the source of truth. It contains prompts, reports and diffs: review it before sharing."
+        "the ledger on the owner's computer is the source of truth. It contains prompts, reports and diffs: review it before sharing. "
+        "The first sections (up to \"Details\") are the two-minute summary; everything after them is the evidence."
     )
     add("")
     add("## Read this first")
-    add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, _read_events(tdir))}")
+    add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, events)}")
     add("- The ledger does not see GitHub: whether a pull request was opened, CI passed or the work was merged is not recorded here unless a note says so. Ask the owner, and record the answer as a note (`task note --kind decision`).")
     add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes below first.")
     gates = [n for n in notes if n["kind"] == "gate"]
@@ -128,6 +307,14 @@ def build_handoff(
         add(f"- No diff is recorded. Run `agentledger diff {info['task_id']}` (with `--base main` if the work is already committed).")
     elif reports and diffs and diffs[-1]["at"] < reports[-1]["at"]:
         add("- The latest diff is older than the latest report; capture a new one if the work changed.")
+    lane = _lane_line(store_dir, info["task_id"])
+    if lane:
+        add(lane)
+    out.extend(_rules_lines(store_dir, repo))
+    add("")
+
+    add("## Timeline [derived from recorded events; times are UTC]")
+    out.extend(timeline_lines(events) or ["(no events)"])
     add("")
 
     add("## Task")
@@ -148,11 +335,29 @@ def build_handoff(
         add(f"- Latest verdict [reported]: {verdict['verdict']} by {verdict['reviewer']} at {verdict['at']}" + (f" - {verdict['note']}" if verdict.get("note") else ""))
     else:
         add("- Latest verdict: none")
+    closure = info.get("closure")
+    if closure:
+        add(f"- Closure [reported]: {closure['closed_as']}" + (f", commit {closure['commit']}" if closure.get("commit") else "") + (f" (committed {closure['commit_date']})" if closure.get("commit_date") else "") + f", recorded by {closure.get('actor') or 'unknown'} at {closure['at']}")
     if info["unknowns"]:
         add("- Unknowns:")
         out.extend(f"  - {u}" for u in info["unknowns"])
     add("")
 
+    add("## Files in the latest diff [observed]")
+    if diffs and diffs[-1].get("stat"):
+        add(_fence(diffs[-1]["stat"]))
+    elif diffs:
+        add("(the diff has no file summary)")
+    else:
+        add("(no diff recorded)")
+    add("")
+
+    if short:
+        add("[short packet: the notes, prompts, reports, verification, command runs and diff text are left out; run without --short to get them]")
+        return "\n".join(out).rstrip("\n") + "\n"
+
+    add("# Details")
+    add("")
     add("## Notes [reported], in the order recorded")
     if not notes:
         add("(none)")
@@ -175,9 +380,10 @@ def build_handoff(
         add("")
 
     add("## Reports [reported]")
+    report_events = {int(e["data"].get("report_number") or 0): int(e.get("seq") or 0) for e in events if e.get("type") == "report_imported"}
     for r in reports:
         is_latest = r is reports[-1]
-        head = f"### Report {r['report_number']} by {r.get('executor') or 'unknown'} at {r['at']} sha256={r['sha256']}"
+        head = f"### Report {r['report_number']} by {r.get('executor') or 'unknown'} at {r['at']}{_after(_prompt_before(events, report_events.get(int(r['report_number']), 0)))} sha256={r['sha256']}"
         text = _read_text(tdir / "reports" / r["filename"])
         if is_latest or full:
             add(head + (" (latest)" if is_latest else ""))
@@ -195,7 +401,7 @@ def build_handoff(
         md = tdir / "verification" / f"{verification['verification_id']}.md"
         if md.is_file():
             # push the stored report's headings two levels down so they nest under this section
-            add(re.sub(r"(?m)^(#+) ", r"##\1 ", _read_text(md).rstrip("\n")))
+            add(re.sub(r"(?m)^(#+) ", r"##\1 ", collapse_verification(_read_text(md).rstrip("\n"))))
         else:
             add(f"{verification['verification_id']}: ceiling {verification['mechanical_ceiling']}")
     else:
@@ -205,9 +411,10 @@ def build_handoff(
     add("## Command runs [observed]")
     if not info["runs"]:
         add("(none)")
+    run_seq = {e["data"].get("run_id"): int(e.get("seq") or 0) for e in events if e.get("type") == "command_run"}
     for run in info["runs"]:
         argv = " ".join(run["argv"])
-        add(f"- {run['run_id']} exit {run['exit_code']}{' (timed out)' if run['timed_out'] else ''} at {run['at']} by {run.get('actor') or 'unknown'}: {argv}")
+        add(f"- {run['run_id']} exit {run['exit_code']}{' (timed out)' if run['timed_out'] else ''} at {run['at']} by {run.get('actor') or 'unknown'}{_after(_prompt_before(events, run_seq.get(run['run_id'], 0)))}: {argv}")
     add("")
 
     add("## Diff (latest) [observed]")
@@ -216,8 +423,6 @@ def build_handoff(
     else:
         d = diffs[-1]
         add(f"{d['filename']}: {d['file_count']} file(s), {d['size']} bytes, from {d['base_commit']} ({d['base_ref']}) at {d['at']} sha256={d['sha256']}")
-        if d.get("stat"):
-            add(_fence(d["stat"]))
         text = (tdir / "diffs" / d["filename"]).read_bytes().decode("utf-8", errors="replace")
         if not include_diff:
             add("[diff text omitted: --no-diff]")
