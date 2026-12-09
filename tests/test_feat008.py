@@ -60,6 +60,16 @@ class TimelineAndCollapseTests(unittest.TestCase):
         self.assertEqual(collapse_verification(short), short)
 
 
+class GitDateTests(unittest.TestCase):
+    def test_git_dates_are_converted_to_utc_whatever_form_git_prints(self) -> None:
+        from agentledger.store import _git_date_to_utc
+
+        self.assertEqual(_git_date_to_utc("2026-12-06T13:44:25+08:00"), "2026-12-06T05:44:25+00:00")
+        self.assertEqual(_git_date_to_utc("2026-12-08T14:17:08Z"), "2026-12-08T14:17:08+00:00")
+        self.assertEqual(_git_date_to_utc("2026-12-08T14:17:08+00:00"), "2026-12-08T14:17:08+00:00")
+        self.assertEqual(_git_date_to_utc("not a date"), "not a date")
+
+
 class PacketTests(unittest.TestCase):
     def setUp(self) -> None:
         patcher = mock.patch.dict(os.environ)

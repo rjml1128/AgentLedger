@@ -799,12 +799,7 @@ def record_closure(
             except (GitError, OSError):
                 shown = None
             if shown is not None and shown.returncode == 0 and shown.stdout.strip():
-                raw_date = shown.stdout.decode("utf-8", errors="replace").strip()
-                try:
-                    raw_date = datetime.fromisoformat(raw_date).astimezone(timezone.utc).isoformat(timespec="seconds")
-                except ValueError:
-                    pass
-                data["commit_date"] = raw_date
+                data["commit_date"] = _git_date_to_utc(shown.stdout.decode("utf-8", errors="replace").strip())
             else:
                 warnings.append(f"commit {commit[:7]} was not found in this repository, so its date is not recorded")
     if by_task:
@@ -813,6 +808,15 @@ def record_closure(
         data["note"] = note.strip()
     event = _append_event(tdir, event_type="task_closed", actor=actor, provenance="reported", data=data)
     return {"task_id": task_id, "closed_as": closed_as, "seq": event["seq"], "warnings": warnings, **{k: v for k, v in data.items() if k != "closed_as"}}
+
+
+def _git_date_to_utc(raw: str) -> str:
+    """Convert a Git strict-ISO date to UTC text. Git prints a trailing Z for UTC, which Python 3.10 cannot parse."""
+    text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        return datetime.fromisoformat(text).astimezone(timezone.utc).isoformat(timespec="seconds")
+    except ValueError:
+        return raw
 
 
 RULES_FILE = "rules.json"
