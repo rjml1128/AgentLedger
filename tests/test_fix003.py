@@ -23,6 +23,7 @@ class Fix003Tests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop("AGENTLEDGER_HOME", None)
+        os.environ.pop("AGENTLEDGER_ACTOR", None)
 
     def new_task(self, tmp: str) -> Path:
         repo = init_repo(Path(tmp) / "repo")

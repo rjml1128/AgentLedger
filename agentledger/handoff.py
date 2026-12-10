@@ -43,6 +43,48 @@ def _first_line(text: str) -> str:
     return "(empty)"
 
 
+def _prompt_label(text: str) -> str:
+    """The first heading (or, without one, the first line) of a prompt, as a one-line label."""
+    first = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if first is None:
+            first = stripped
+        if stripped.startswith("#"):
+            first = stripped
+            break
+    label = (first or "").lstrip("#").strip().strip("*").strip()
+    return (label[:100] + "...") if len(label) > 100 else (label or "(empty)")
+
+
+def _parse_at(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+_REPEAT_WINDOW_HOURS = 12
+
+
+def _nonzero_run_lines(runs: list[dict[str, Any]]) -> list[str]:
+    bad = [r for r in runs if r.get("exit_code") != 0 or r.get("timed_out")]
+    if not bad:
+        return []
+    lines = [f"- Command runs that did not succeed: {len(bad)} of {len(runs)} (the ledger records the exit code, not the reason):"]
+    for r in bad[:8]:
+        cmd = " ".join(r["argv"])
+        cmd = cmd if len(cmd) <= 100 else cmd[:100] + "..."
+        later = next((x for x in runs if x["run_id"] > r["run_id"] and x["argv"] == r["argv"] and x.get("exit_code") == 0 and not x.get("timed_out")), None)
+        tail = f"the same command exited 0 in {later['run_id']}" if later else "no later run of the same command exited 0"
+        lines.append(f"  - {r['run_id']} exit {r['exit_code']}{' (timed out)' if r.get('timed_out') else ''}: {cmd}; {tail}")
+    if len(bad) > 8:
+        lines.append(f"  - [{len(bad) - 8} more not shown here]")
+    return lines
+
+
 def _closure_sentence(closure: dict[str, Any]) -> str:
     extra = "".join(f", {k} {closure[k]}" for k in ("commit", "by_task") if closure.get(k))
     if closure.get("commit_date"):
@@ -111,10 +153,11 @@ def _after(prompt_number: int | None) -> str:
     return f" (after prompt {prompt_number})" if prompt_number is not None else ""
 
 
-def timeline_lines(events: list[dict[str, Any]]) -> list[str]:
+def timeline_lines(events: list[dict[str, Any]], prompt_labels: dict[int, str] | None = None) -> list[str]:
     """One compact line per recorded event, in order; consecutive command runs by one actor are one line."""
     lines: list[str] = []
     current: int | None = None
+    last_verdict: dict[str, Any] | None = None
     i = 0
     while i < len(events):
         e = events[i]
@@ -135,7 +178,10 @@ def timeline_lines(events: list[dict[str, Any]]) -> list[str]:
             text = f"task created by {who}"
         elif kind == "prompt_recorded":
             current = d.get("prompt_number")
-            text = f"prompt {current} recorded by {who} (hash {str(d.get('normalized_sha256') or '')[:12]})"
+            label = (prompt_labels or {}).get(current)
+            text = f"prompt {current} recorded by {who} (hash {str(d.get('normalized_sha256') or '')[:12]})" + (f": {label}" if label else "")
+            if d.get("reason"):
+                text += f" - reason [reported]: {d['reason']}"
         elif kind == "dispatch_recorded":
             text = f"dispatch {d.get('state')}" + (f" for prompt {d['prompt_number']}" if d.get("prompt_number") is not None else " (no prompt number)") + (f", executor {d['executor']}" if d.get("executor") else "") + f", recorded by {who}"
         elif kind == "snapshot_recorded":
@@ -148,6 +194,13 @@ def timeline_lines(events: list[dict[str, Any]]) -> list[str]:
             text = f"{d.get('verification_id')}: ceiling {d.get('mechanical_ceiling')}"
         elif kind == "verdict_recorded":
             text = f"verdict {d.get('verdict')} by {d.get('reviewer')} (recorded by {who})"
+            if last_verdict is not None and last_verdict["data"].get("verdict") == d.get("verdict") and last_verdict["data"].get("reviewer") == d.get("reviewer"):
+                a, b = _parse_at(last_verdict.get("at")), _parse_at(e.get("at"))
+                if a is not None and b is not None and abs((b - a).total_seconds()) <= _REPEAT_WINDOW_HOURS * 3600:
+                    text += f"; REPEAT of the {_stamp(last_verdict)} verdict (same verdict and reviewer; whether it was a rerun or a changed mind is not recorded unless its note says)"
+            if d.get("note"):
+                text += f" - note: {_first_line(str(d['note']))}"
+            last_verdict = e
         elif kind == "note_recorded":
             text = f"note {d.get('filename')} [{d.get('kind')}] by {who}"
         elif kind == "task_closed":
@@ -235,12 +288,16 @@ def _group_command_claims(lines: list[str]) -> list[str]:
 def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
     rules = get_rules(store_dir)
     names = list(rules["names"]) if rules else []
+    outside = list(rules.get("outside") or []) if rules else []
     found = [n for n in _RULES_FILES_IN_REPO if repo is not None and (Path(repo) / n).is_file() and n not in names]
     lines: list[str] = []
+    who = (rules.get("set_by") or "unknown") if rules else "unknown"
     if names:
-        lines.append(f"- Where the owner's standing rules live (names only, recorded by {rules.get('set_by') or 'unknown'}): {'; '.join(names)}. Ask the owner for these files before you continue.")
-    else:
-        lines.append("- No file with the owner's standing rules is named in this ledger (`agentledger rules set NAME ...` records the names). Ask the owner whether the project has one.")
+        lines.append(f"- In the repository (names only, recorded by {who}): {'; '.join(names)}. Ask the owner for these files before you continue.")
+    if outside:
+        lines.append(f"- NOT in the repository (recorded by {who}): {'; '.join(outside)}. The owner has to give you these directly; nothing in this packet or the repository contains them.")
+    if not names and not outside:
+        lines.append("- No standing rules are named in this ledger (`agentledger rules set NAME ...` records files, `--outside TEXT` records rules kept elsewhere). Ask the owner whether the project has any.")
     if found:
         lines.append(f"- Found in the repository folder: {', '.join(found)}. Ask the owner for it.")
     lines.append(
@@ -279,6 +336,7 @@ def build_handoff(
     prompts, reports, notes, diffs = info["prompts"], info["reports"], info["notes"], info["diffs"]
     out: list[str] = []
     add = out.append
+    prompt_labels = {p["prompt_number"]: _prompt_label(_read_text(tdir / "prompts" / p["filename"])) for p in prompts}
 
     add(f"# Handoff: {info['task_id']} - {info['title']}")
     add("")
@@ -302,12 +360,14 @@ def build_handoff(
     add(f"- Gate notes: {len(gates)}" + (f" (read them {where}; the tool does not track whether a gate was resolved)" if gates else ""))
     add(f"- Notes about what was not verified: {len(unverified)}" + (f" ({where})" if unverified else ""))
     decisions = [n for n in notes if n["kind"] == "decision"]
+    reviews = [n for n in notes if n["kind"] == "review"]
+    add(f"- Review notes: {len(reviews)}" + (f" (the reviewer's reasons; first lines just below, full text {where})" if reviews else ""))
     add(f"- Decision notes: {len(decisions)}" + (f" (owner decisions and outcomes recorded outside the evidence; first lines just below, full text {where})" if decisions else " (decisions the owner made in chat are not here unless someone recorded them)"))
-    digest = [n for n in notes if n["kind"] in ("gate", "unverified", "decision")]
+    digest = [n for n in notes if n["kind"] in ("review", "gate", "unverified", "decision")]
     for n in digest[:8]:
         add(f"  - {n['filename']} [{n['kind']}] by {n.get('actor') or 'unknown'}: {_first_line(_read_text(tdir / 'notes' / n['filename']))}")
     if len(digest) > 8:
-        add(f"  - [{len(digest) - 8} more gate, unverified or decision notes not shown here]")
+        add(f"  - [{len(digest) - 8} more review, gate, unverified or decision notes not shown here]")
     seen_hash: dict[str, int] = {}
     for p in prompts:
         first = seen_hash.setdefault(p["normalized_sha256"], p["prompt_number"])
@@ -317,14 +377,24 @@ def build_handoff(
         add(f"- No diff is recorded. Run `agentledger diff {info['task_id']}` (with `--base main` if the work is already committed).")
     elif reports and diffs and diffs[-1]["at"] < reports[-1]["at"]:
         add("- The latest diff is older than the latest report; capture a new one if the work changed.")
+    if not info["scope"]["allowed"] and not info["scope"]["excluded"]:
+        add("- WARNING: no allowed or excluded paths were declared for this task, so the ledger could not check for scope violations; a report of \"no scope violations\" means nothing here.")
+    if not info["checks"]:
+        add("- WARNING: no required checks were declared for this task, so no check was required to pass.")
+    if info.get("closure") and not decisions:
+        add("- No decision note records the pull request, CI or merge result. Ask the owner and record it (`task note " + info["task_id"] + " --kind decision`).")
+    out.extend(_nonzero_run_lines(info["runs"]))
     lane = _lane_line(store_dir, info["task_id"])
     if lane:
         add(lane)
+    add("")
+
+    add("## Standing rules")
     out.extend(_rules_lines(store_dir, repo))
     add("")
 
     add("## Timeline [derived from recorded events; times are UTC]")
-    out.extend(timeline_lines(events) or ["(no events)"])
+    out.extend(timeline_lines(events, prompt_labels) or ["(no events)"])
     add("")
 
     add("## Task")
@@ -336,13 +406,16 @@ def build_handoff(
     add("")
 
     add("## State")
-    add(f"- Prompts {len(prompts)}, reports {len(reports)}, notes {len(notes)}, diffs {len(diffs)}, command runs {len(info['runs'])}")
+    distinct_diffs = len({d["sha256"] for d in diffs})
+    diff_count = f"{len(diffs)} ({distinct_diffs} distinct)" if distinct_diffs < len(diffs) else str(len(diffs))
+    add(f"- Prompts {len(prompts)}, reports {len(reports)}, notes {len(notes)}, diffs {diff_count}, command runs {len(info['runs'])}")
     for d in info["dispatch"]["by_prompt"]:
         which = f"Prompt {d['prompt_number']} dispatch" if d["prompt_number"] is not None else "Dispatch with no prompt number"
         add(f"- {which} [reported]: {d['state']}" + (f", executor {d['executor']}" if d.get("executor") else ""))
     verdict = info.get("latest_verdict")
     if verdict:
         add(f"- Latest verdict [reported]: {verdict['verdict']} by {verdict['reviewer']} at {verdict['at']}" + (f" - {verdict['note']}" if verdict.get("note") else ""))
+        add(f"- Verdicts recorded: {verdict.get('count', 1)} (only the latest is shown above; the others are in the Timeline)")
     else:
         add("- Latest verdict: none")
     closure = info.get("closure")
@@ -354,6 +427,8 @@ def build_handoff(
     add("")
 
     add("## Files in the latest diff [observed]")
+    if len(diffs) > 1 and diffs[-1]["sha256"] == diffs[-2]["sha256"]:
+        add(f"(diff {diffs[-1]['diff_number']} is identical to diff {diffs[-2]['diff_number']})")
     if diffs and diffs[-1].get("stat"):
         add(_fence(diffs[-1]["stat"]))
     elif diffs:

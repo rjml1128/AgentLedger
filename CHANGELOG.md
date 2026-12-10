@@ -4,7 +4,19 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- `task prompt --reason TEXT` records in one sentence why a prompt exists (at most 300 characters, shown as reported in `task show` and in the packet timeline).
+- `rules set --outside TEXT` (repeatable) records standing rules that are not in the repository, for example rules kept in an orchestrator's project memory. `rules set` needs at least one file name or one `--outside` entry.
+- The handoff summary has its own "Standing rules" section, placed before the timeline: files in the repository, rules outside it ("the owner has to give you these directly"), and what the packet does not contain.
+- The handoff summary shows the first line of each prompt in the timeline (its first heading), the reason when one was recorded, "Verdicts recorded: n", the commands that did not succeed with whether a later run of the same command passed, "Review notes: n" with the first line of each, and a hint to record the pull request, CI and merge result as a decision note when a closed task has none.
+- The handoff warns when a task declared no allowed or excluded paths, or no required checks, because "no scope violations" then means nothing.
+- `verify` counts claims that only fail because the line does not start with the command (`command_claims_format_mismatch`) and words that reason as "wrong format" instead of "contradicted".
+
+### Changed
+
+- A verdict repeated by the same reviewer within twelve hours is marked REPEAT in the packet timeline, with the first line of its note.
+- The packet says when the latest diff is identical to the one before it and counts distinct diffs.
 
 ## 1.3.0 - 2026-12-09
 

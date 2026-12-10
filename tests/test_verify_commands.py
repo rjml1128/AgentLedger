@@ -100,6 +100,7 @@ class VerifyCommandClaimTests(unittest.TestCase):
         self.assertEqual(self.make_run(PASS_ARGV), 0)
         data = self.finish([f"{cmd(PASS_ARGV)} => exit 1 [run-0001]"])
         self.assertEqual(data["command_claim_evaluations"][0]["status"], "contradicted")
+        self.assertEqual(data["counts"]["command_claims_format_mismatch"], 0)
         self.assertEqual(data["mechanical_ceiling"], "needs_changes")
 
     def test_citing_a_run_of_a_different_command_is_contradicted(self) -> None:
@@ -108,6 +109,8 @@ class VerifyCommandClaimTests(unittest.TestCase):
         data = self.finish(["python -m unittest discover -s tests => OK [run-0001]"])
         self.assertEqual(data["command_claim_evaluations"][0]["status"], "contradicted")
         self.assertIn("does not start with the command", data["command_claim_evaluations"][0]["detail"])
+        self.assertEqual(data["counts"]["command_claims_format_mismatch"], 1)
+        self.assertTrue(any("wrong format (run-0001)" in r for r in data["reasons"]))
         self.assertEqual(data["mechanical_ceiling"], "needs_changes")
 
     def test_citing_a_run_that_does_not_exist_is_contradicted(self) -> None:
