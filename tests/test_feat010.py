@@ -190,5 +190,89 @@ class ReportTemplateTests(unittest.TestCase):
             self.assertIn("- Branch: work", text)
 
 
+class ReadinessTests(unittest.TestCase):
+    def packet(self, repo: Path, tid: str) -> str:
+        return ok(cli(repo, "task", "handoff", tid, "--short"))
+
+    def test_a_packet_with_no_report_says_not_ready_and_names_each_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            text = self.packet(repo, tid)
+            self.assertIn("## Ready to review?", text)
+            self.assertIn("- [NO] report imported (records what the executor claims)", text)
+            self.assertIn(f"run: python -m agentledger task closeout {tid} --report REPORT_FILE", text)
+            self.assertIn(f"run: python -m agentledger diff {tid}", text)
+            self.assertIn(f"run: python -m agentledger verify {tid}", text)
+            self.assertIn("NOT READY", text)
+
+    def test_the_packet_is_ready_only_after_report_then_diff_then_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            (repo / "other.txt").write_text("changed\n", encoding="utf-8")
+            ok(cli(repo, "task", "closeout", tid, "--stdin", "--actor", "owner", stdin=REPORT))
+            text = self.packet(repo, tid)
+            self.assertEqual(text.count("- [yes] "), 3)
+            self.assertIn("Everything a reviewer needs is recorded", text)
+            self.assertNotIn("NOT READY", text)
+            ok(cli(repo, "report", "import", tid, "--stdin", "--actor", "owner", stdin=REPORT + b"more\n"))
+            text = self.packet(repo, tid)
+            self.assertIn("- [yes] report imported", text)
+            self.assertIn("- [NO] diff captured after the latest report", text)
+            self.assertIn("- [NO] verified after that diff", text)
+
+    def test_the_diff_hint_carries_the_task_base_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            base = json.loads(ok(cli(repo, "task", "show", tid, "--json")))["base_commit"]
+            self.assertIn(f"add --base {base}", self.packet(repo, tid))
+
+    def test_the_packet_says_who_does_what_and_where_the_ledger_stands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            first = self.packet(repo, tid)
+            self.assertIn("## Who does what", first)
+            self.assertIn("you are the reviewer", first)
+            self.assertIn("The executor's report is a claim. The diff and the verification are the evidence.", first)
+            self.assertIn("The tool never decides", first)
+            before = int(first.split("Ledger position: ")[1].split(" events")[0])
+            ok(cli(repo, "task", "note", tid, "--kind", "decision", "--stdin", "--actor", "owner", stdin=b"A note.\n"))
+            after = int(self.packet(repo, tid).split("Ledger position: ")[1].split(" events")[0])
+            self.assertEqual(after, before + 1)
+
+    def test_a_refused_verdict_and_task_show_name_the_command_to_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            ok(cli(repo, "task", "prompt", tid, "--stdin", "--actor", "owner", stdin=b"# Change\nbody\n"))
+            ok(cli(repo, "report", "import", tid, "--stdin", "--actor", "owner", stdin=REPORT))
+            res = cli(repo, "task", "verdict", tid, "--verdict", "accepted", "--reviewer", "technical-lead", "--strict", "--actor", "owner")
+            self.assertEqual(res.returncode, 2)
+            err = res.stderr.decode()
+            self.assertIn(f"run: python -m agentledger diff {tid}", err)
+            self.assertIn(f"run: python -m agentledger verify {tid}", err)
+            shown = ok(cli(repo, "task", "show", tid))
+            self.assertIn("Next command before a verdict (in this order):", shown)
+            self.assertIn(f"python -m agentledger diff {tid}", shown)
+
+    def test_closeout_explains_each_step_and_can_write_the_packet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = init_repo(Path(tmp) / "repo")
+            tid = make_task(repo)
+            (repo / "other.txt").write_text("changed\n", encoding="utf-8")
+            target = Path(tmp) / "out" / "packet.md"
+            text = ok(cli(repo, "task", "closeout", tid, "--stdin", "--actor", "owner", "--handoff", str(target), stdin=REPORT))
+            self.assertIn("what it does: records what the executor claims", text)
+            self.assertIn("what it does: records what really changed on disk", text)
+            self.assertIn("what it does: compares the report with the evidence", text)
+            self.assertIn("The verdict is the reviewer's decision", text)
+            self.assertIn("4. Wrote the full handoff packet", text)
+            packet = target.read_bytes().decode("utf-8")
+            self.assertIn("Everything a reviewer needs is recorded", packet)
+
+
 if __name__ == "__main__":
     unittest.main()
