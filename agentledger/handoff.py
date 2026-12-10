@@ -87,6 +87,8 @@ def _nonzero_run_lines(runs: list[dict[str, Any]]) -> list[str]:
 
 def _closure_sentence(closure: dict[str, Any]) -> str:
     extra = "".join(f", {k} {closure[k]}" for k in ("commit", "by_task") if closure.get(k))
+    if closure.get("ci"):
+        extra += f", CI {closure['ci']}"
     if closure.get("commit_date"):
         extra += f" (committed {_git_date_to_utc(closure['commit_date'])} according to git; the closure may have been recorded later)"
     note = f" Note: {closure['note']}" if closure.get("note") else ""
@@ -158,6 +160,7 @@ def timeline_lines(events: list[dict[str, Any]], prompt_labels: dict[int, str] |
     lines: list[str] = []
     current: int | None = None
     last_verdict: dict[str, Any] | None = None
+    seen_reports: dict[Any, Any] = {}
     i = 0
     while i < len(events):
         e = events[i]
@@ -188,6 +191,10 @@ def timeline_lines(events: list[dict[str, Any]], prompt_labels: dict[int, str] |
             text = f"{d.get('label')} snapshot{_after(current) if d.get('label') != 'baseline' else ''}"
         elif kind == "report_imported":
             text = f"report {d.get('report_number')} imported by {who}{_after(current)}"
+            if d.get("sha256") in seen_reports:
+                text += f"; REPEAT: byte for byte the same as report {seen_reports[d['sha256']]}"
+            else:
+                seen_reports[d.get("sha256")] = d.get("report_number")
         elif kind == "diff_captured":
             text = f"diff captured ({d.get('file_count')} file(s)){_after(current)}"
         elif kind == "verification_recorded":
@@ -206,6 +213,7 @@ def timeline_lines(events: list[dict[str, Any]], prompt_labels: dict[int, str] |
         elif kind == "task_closed":
             extra = f", commit {d['commit']}" if d.get("commit") else ""
             extra += f" (committed {_git_date_to_utc(d['commit_date'])})" if d.get("commit_date") else ""
+            extra += f", CI {d['ci']}" if d.get("ci") else ""
             text = f"closed as {d.get('closed_as')}{extra}, recorded by {who}"
         else:
             text = f"{kind} by {who}"
@@ -381,8 +389,8 @@ def build_handoff(
         add("- WARNING: no allowed or excluded paths were declared for this task, so the ledger could not check for scope violations; a report of \"no scope violations\" means nothing here.")
     if not info["checks"]:
         add("- WARNING: no required checks were declared for this task, so no check was required to pass.")
-    if info.get("closure") and not decisions:
-        add("- No decision note records the pull request, CI or merge result. Ask the owner and record it (`task note " + info["task_id"] + " --kind decision`).")
+    if info.get("closure") and not decisions and not info["closure"].get("ci"):
+        add("- No CI result and no decision note are recorded for this task. Ask the owner whether the pull request passed CI and was merged, and record it (`task note " + info["task_id"] + " --kind decision`; `task close --as merged --ci green` records the CI result when closing).")
     out.extend(_nonzero_run_lines(info["runs"]))
     lane = _lane_line(store_dir, info["task_id"])
     if lane:
@@ -420,7 +428,7 @@ def build_handoff(
         add("- Latest verdict: none")
     closure = info.get("closure")
     if closure:
-        add(f"- Closure [reported]: {closure['closed_as']}" + (f", commit {closure['commit']}" if closure.get("commit") else "") + (f" (committed {_git_date_to_utc(closure['commit_date'])})" if closure.get("commit_date") else "") + f", recorded by {closure.get('actor') or 'unknown'} at {closure['at']}")
+        add(f"- Closure [reported]: {closure['closed_as']}" + (f", commit {closure['commit']}" if closure.get("commit") else "") + (f", CI {closure['ci']}" if closure.get("ci") else "") + (f" (committed {_git_date_to_utc(closure['commit_date'])})" if closure.get("commit_date") else "") + f", recorded by {closure.get('actor') or 'unknown'} at {closure['at']}")
     if info["unknowns"]:
         add("- Unknowns:")
         out.extend(f"  - {u}" for u in info["unknowns"])

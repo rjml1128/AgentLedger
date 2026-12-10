@@ -30,9 +30,10 @@ from agentledger.store import (
 )
 
 _ACTION_LINE_RE = re.compile(
-    r"^(?:[-*]\s+)?(created|modified|deleted|renamed)\s*:\s*(.+?)\s*$",
+    r"^(?:[-*]\s+)?(created|modified|deleted|renamed|added|removed|moved|updated|changed|edited)\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
 )
+_ACTION_ALIASES = {"added": "created", "removed": "deleted", "moved": "renamed", "updated": "modified", "changed": "modified", "edited": "modified"}
 _BARE_BULLET_RE = re.compile(r"^[-*]\s+(.+?)\s*$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _TRAILING_NOTE_RE = re.compile(r"\s*\([^)]*\)\s*$")
@@ -250,6 +251,7 @@ def parse_report(text: str) -> dict[str, Any]:
         m_act = _ACTION_LINE_RE.match(stripped)
         if m_act:
             action = m_act.group(1).lower()
+            action = _ACTION_ALIASES.get(action, action)
             rhs = _strip_trailing_note(m_act.group(2))
             if action == "renamed" and ("=>" in rhs or "->" in rhs):
                 sep = "=>" if "=>" in rhs else "->"
@@ -299,7 +301,8 @@ def parse_report(text: str) -> dict[str, Any]:
 
 FILES_SECTION_HELP = (
     'Use a heading named "Files changed" (or "Files created" / "Files modified") and one line per file: '
-    "'- modified: path', '- created: path', '- deleted: path' or '- renamed: old => new'; "
+    "'- modified: path' (also updated, changed, edited), '- created: path' (also added), '- deleted: path' (also removed) "
+    "or '- renamed: old => new' (also moved); "
     "a note goes in parentheses at the end of the line, not after a colon."
 )
 
@@ -445,10 +448,12 @@ def _evaluate_command_claims(
             outcome = "timed out" if record.get("timed_out") else f"exit {exit_code}"
             tail = _claim_tail_after_command(claim_text, argv)
             if tail is None:
+                later = " ".join(argv).casefold() in _without_quotes(claim_text).casefold()
                 entry.update(
                     status="contradicted",
                     format_mismatch=True,
                     detail="the claim does not start with the command the cited run recorded: " + " ".join(argv)
+                    + (" (the command appears later in the line: move it to the start and put the prose after the run id)" if later else "")
                     + " (start the line with the command exactly as it was run, quotes aside, and cite one command per line)",
                 )
                 results.append(entry)
@@ -629,6 +634,7 @@ def _format_verification_md(v: dict[str, Any]) -> str:
         "## Scope Violations [derived]",
         *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_violations"]],
         *(["- (none)"] if not v["scope_violations"] else []),
+        *(["- WARNING: no allowed or excluded paths were declared for this task, so nothing could be a violation; \"none\" means nothing here (declare them with `task new --allowed`)."] if v.get("scope_declared") is False else []),
         "",
         "## Scope Unknown (Ambiguous Pre-existing) [derived]",
         *[f"- `{s['path']}`: {s['reason']}" for s in v["scope_unknown"]],
@@ -647,6 +653,7 @@ def _format_verification_md(v: dict[str, Any]) -> str:
             for e in v.get("required_checks", [])
         ],
         *(["- (none declared)"] if not v.get("required_checks") else []),
+        *(["- WARNING: no required checks were declared for this task, so no check was required to pass (declare them with `task new --check`)."] if v.get("checks_declared") is False else []),
         "",
         "## Command Or Test Claims With No Run Id [reported]",
         *[f"- {c}" for c in v.get("unrecorded_command_claims", [])],
@@ -985,6 +992,8 @@ def verify_task(
             "unverified_claims": uncited_claims,
             "command_claim_evaluations": command_evals,
             "required_checks": check_evals,
+            "scope_declared": bool(allowed or excluded),
+            "checks_declared": bool(required),
             "warnings": warnings,
             "counts": counts,
             "mechanical_ceiling": ceiling,

@@ -11,6 +11,11 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 - The handoff summary has its own "Standing rules" section, placed before the timeline: files in the repository, rules outside it ("the owner has to give you these directly"), and what the packet does not contain.
 - The handoff summary shows the first line of each prompt in the timeline (its first heading), the reason when one was recorded, "Verdicts recorded: n", the commands that did not succeed with whether a later run of the same command passed, "Review notes: n" with the first line of each, and a hint to record the pull request, CI and merge result as a decision note when a closed task has none.
 - The handoff warns when a task declared no allowed or excluded paths, or no required checks, because "no scope violations" then means nothing.
+- `task close --ci green|red|unknown` records the CI result as the person says it; `task show` and the packet print it, and it replaces the "record the CI and merge result" hint.
+- `task new` warns when no allowed paths, excluded paths or required checks were declared, and the verification file says so under "Scope Violations" and "Required Checks" ("none" meant nothing there).
+- `report import` warns when the report is byte for byte the same as an earlier one of the task, and the packet timeline marks the repeat.
+- `Files changed` lines also accept `added` (as created), `removed` (deleted), `moved` (renamed) and `updated`, `changed`, `edited` (modified); the help text and the error for ignored lines name the accepted verbs.
+- A Tests or Commands line that does not start with the command now says when the command appears later in the line ("move it to the start").
 - `verify` counts claims that only fail because the line does not start with the command (`command_claims_format_mismatch`) and words that reason as "wrong format" instead of "contradicted".
 
 ### Changed

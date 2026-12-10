@@ -216,7 +216,7 @@ class PacketTests(unittest.TestCase):
             repo = init_repo(Path(tmp) / "repo")
             tid = self.make_task(repo)
             ok(self.cli(repo, "task", "close", tid, "--as", "abandoned", "--note", "dropped"))
-            hint = "No decision note records the pull request, CI or merge result."
+            hint = "No CI result and no decision note are recorded for this task."
             self.assertIn(hint, self.short(repo, tid))
             ok(self.cli(repo, "task", "note", tid, "--kind", "decision", "--stdin", stdin=b"PR merged, CI green.\n"))
             self.assertNotIn(hint, self.short(repo, tid))

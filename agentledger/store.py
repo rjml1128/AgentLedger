@@ -31,6 +31,7 @@ STORE_VERSION = 1
 VALID_SNAPSHOT_LABELS = ("baseline", "checkpoint", "end")
 VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
+VALID_CI = ("green", "red", "unknown")
 MAX_PROMPT_REASON_CHARS = 300
 VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other")
 VALID_CLOSURES = ("merged", "superseded", "abandoned")
@@ -444,6 +445,11 @@ def create_task(
         )
 
     warnings: list[str] = []
+    if not (allowed or excluded or required_checks):
+        warnings.append(
+            "no allowed paths and no required checks were declared: verify will have no scope to check and no check to require, "
+            "so \"no scope violations\" will mean nothing. Add --allowed PATH ... and --check COMMAND (a new task is the cheapest time to do it)."
+        )
     counts = (snap_data or {}).get("current_worktree", {}).get("change_counts") or {}
     if isinstance(counts.get("total"), int) and counts["total"] > 0:
         warnings.append(
@@ -726,9 +732,17 @@ def import_report(
     decode_report_bytes(raw_bytes)
     ensure_store(store_dir)
     tdir = _task_dir(store_dir, task_id)
+    sha256 = _sha256_bytes(raw_bytes)
+    warnings: list[str] = []
+    for earlier in _read_events(tdir):
+        if earlier.get("type") == "report_imported" and earlier["data"].get("sha256") == sha256:
+            warnings.append(
+                f"this report is byte for byte the same as report {earlier['data'].get('report_number')} of this task. "
+                "If the executor wrote a new report, import that file; a repeated import changes nothing and the next verify checks the same text."
+            )
+            break
     num, report_path = _next_numbered_path(tdir / "reports", "report", ".md")
     _write_atomic_bytes(report_path, raw_bytes)
-    sha256 = _sha256_bytes(raw_bytes)
     size = len(raw_bytes)
     data: dict[str, Any] = {
         "report_number": num,
@@ -752,6 +766,7 @@ def import_report(
         "sha256": sha256,
         "size": size,
         "seq": event["seq"],
+        "warnings": warnings,
     }
 
 
@@ -769,6 +784,7 @@ def record_closure(
     note: str | None = None,
     actor: str = "unknown",
     repo: str | Path | None = None,
+    ci: str | None = None,
 ) -> dict[str, Any]:
     """Record how a task ended outside the ledger: merged, superseded by another task, or abandoned.
 
@@ -783,6 +799,8 @@ def record_closure(
         raise StoreError("--by only goes with --as superseded; nothing was stored")
     if commit is not None and not _COMMIT_RE.match(commit):
         raise StoreError(f"{commit!r} is not a commit hash (7 to 64 hex characters); nothing was stored")
+    if ci is not None and ci not in VALID_CI:
+        raise StoreError(f"invalid --ci {ci!r}; expected one of {VALID_CI}; nothing was stored")
     if closed_as == "abandoned" and not (note or "").strip():
         raise StoreError("--as abandoned needs --note with the reason; nothing was stored")
     ensure_store(store_dir)
@@ -811,6 +829,8 @@ def record_closure(
                 warnings.append(f"commit {commit[:7]} was not found in this repository, so its date is not recorded")
     if by_task:
         data["by_task"] = by_task
+    if ci:
+        data["ci"] = ci
     if note and note.strip():
         data["note"] = note.strip()
     event = _append_event(tdir, event_type="task_closed", actor=actor, provenance="reported", data=data)
