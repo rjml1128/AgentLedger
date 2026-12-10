@@ -25,6 +25,7 @@ from agentledger.store import (
     EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
     StoreError,
+    VALID_CI,
     VALID_CLOSURES,
     VALID_DISPATCH_STATES,
     VALID_NOTE_KINDS,
@@ -150,6 +151,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_close.add_argument("--as", dest="closed_as", required=True, choices=VALID_CLOSURES, help="How the task ended")
     p_close.add_argument("--commit", default=None, help="With --as merged: the merge or squash commit hash on main")
     p_close.add_argument("--by", dest="by_task", default=None, help="With --as superseded: the task that replaced this one")
+    p_close.add_argument("--ci", default=None, choices=VALID_CI, help="The CI result of the merged work, as the person says (green, red or unknown); shown in the packet")
     p_close.add_argument("--note", default=None, help="Why (required with --as abandoned)")
 
     p_show = task_sub.add_parser("show", help="Show task summary with provenance and unknowns.")
@@ -373,6 +375,8 @@ def _format_task_show(info: dict[str, Any]) -> str:
         extra = "".join(f", {k} {cl[k]}" for k in ("commit", "by_task") if cl.get(k))
         if cl.get("commit_date"):
             extra += f" (commit dated {_git_date_to_utc(cl['commit_date'])} in git)"
+        if cl.get("ci"):
+            extra += f", CI {cl['ci']} (as the person said)"
         lines.append(f"Closure [{cl['provenance']}]: {cl['closed_as']}{extra} (recorded by {cl.get('actor') or 'unknown'} at {cl['at']}, seq={cl['seq']})")
         if cl.get("note"):
             lines.append(f"  note: {cl['note']}")
@@ -594,6 +598,7 @@ def main(argv: list[str] | None = None) -> int:
                     note=args.note,
                     actor=args.actor,
                     repo=args.repo,
+                    ci=args.ci,
                 )
                 if args.json:
                     _print_json(res)
@@ -766,6 +771,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Imported {res['report_file']} (sha256={res['sha256']}, size={res['size']})")
                 print(SENSITIVE_DATA_NOTICE)
+            for warning in res.get("warnings", []):
+                print(f"warning: {warning}", file=sys.stderr)
             _warn_no_actor(args)
             return 0
 
