@@ -15,7 +15,7 @@ from typing import Any
 
 from agentledger.snapshot import VERSION
 from agentledger.board import board_rows, executors_seen
-from agentledger.store import StoreError, _git_date_to_utc, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
+from agentledger.store import StoreError, readiness, _git_date_to_utc, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
 
@@ -358,6 +358,21 @@ def build_handoff(
             else "The first sections (up to \"Details\") are the two-minute summary; everything after them is the evidence."
         )
     )
+    add("")
+    steps = info.get("readiness") or readiness(events, info["task_id"], info.get("base_commit"))
+    missing = [x for x in steps if not x["ok"]]
+    add("## Ready to review?")
+    for step in steps:
+        add(f"- [{'yes' if step['ok'] else 'NO'}] {step['step']} ({step['meaning']})")
+        if not step["ok"]:
+            add(f"    run: {step['command']}")
+    add("- " + ("Everything a reviewer needs is recorded: report, a diff taken after it, and a verification of that diff." if not missing else "NOT READY: the owner should run the commands above, in this order, before anyone gives a verdict. A verdict on this packet would rest on missing evidence."))
+    add("")
+    add("## Who does what")
+    add("- No verdict is recorded unless the Latest verdict line under State says so. If you are reading this packet to review the work, you are the reviewer.")
+    add("- The executor's report is a claim. The diff and the verification are the evidence. The tool never decides: it records, compares and prints a ceiling with reasons.")
+    add("- Who records what: the executor writes the report and its command runs are recorded by `agentledger run`; the owner imports the report, captures the diff, runs verify, and records notes and the closure; the reviewer decides the verdict, and the owner or the reviewer records it (`task verdict`).")
+    add(f"- Ledger position: {len(events)} events recorded for this task so far (last event number {events[-1]['seq'] if events else 0}). A packet made later has a higher number; compare the two to see whether anything was added.")
     add("")
     add("## Read this first")
     add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, events)}")

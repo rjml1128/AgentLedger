@@ -1171,6 +1171,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "scope": task_record["scope"],
         "checks": list(task_record.get("checks") or []),
         "base_commit": task_record.get("base_commit"),
+        "readiness": readiness(events, task_record["task_id"], task_record.get("base_commit")),
         "base_commit_provenance": "observed" if snapshots else "unknown",
         "dispatch": {
             "current_state": current_dispatch,
@@ -1206,7 +1207,41 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
     }
 
 
-def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | None = None) -> list[str]:
+def readiness(events: list[dict[str, Any]], task_id: str, base_commit: str | None = None) -> list[dict[str, Any]]:
+    """The three steps that must be recorded, in order, before a reviewer can judge the work, with the command for each missing one."""
+
+    def last_seq(event_type: str) -> int | None:
+        seqs = [e["seq"] for e in events if e.get("type") == event_type]
+        return max(seqs) if seqs else None
+
+    report, diff, verification = last_seq("report_imported"), last_seq("diff_captured"), last_seq("verification_recorded")
+    diff_cmd = f"python -m agentledger diff {task_id}"
+    if base_commit:
+        diff_cmd += f"   (if the work is already committed, add --base {base_commit})"
+    steps = [
+        {
+            "step": "report imported",
+            "meaning": "records what the executor claims",
+            "ok": report is not None,
+            "command": f"python -m agentledger task closeout {task_id} --report REPORT_FILE   (REPORT_FILE is the executor's report file; this also does the next two steps)",
+        },
+        {
+            "step": "diff captured after the latest report",
+            "meaning": "records what really changed on disk, as evidence to compare with the claims",
+            "ok": report is not None and diff is not None and diff > report,
+            "command": diff_cmd,
+        },
+        {
+            "step": "verified after that diff",
+            "meaning": "compares the report with the evidence and prints a ceiling and reasons",
+            "ok": diff is not None and verification is not None and report is not None and verification > diff > report,
+            "command": f"python -m agentledger verify {task_id}",
+        },
+    ]
+    return steps
+
+
+def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | None = None, task_id: str = "TASK-ID") -> list[str]:
     """What is missing from the ledger that a reviewer should have in front of them before a verdict (advisory).
 
     The tool cannot know what the reviewer actually read; it only checks that the evidence exists in the ledger.
@@ -1220,14 +1255,14 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | Non
     verification, diff = last_seq("verification_recorded"), last_seq("diff_captured")
     warnings: list[str] = []
     if prompt is None:
-        warnings.append("no prompt is recorded for this task, so the work cannot be compared with what was asked (task prompt)")
+        warnings.append(f"no prompt is recorded for this task, so the work cannot be compared with what was asked (run: python -m agentledger task prompt {task_id} --file PROMPT_FILE)")
     if report is None:
-        warnings.append("no executor report is imported, so there is nothing to compare the work with (report import)")
+        warnings.append(f"no executor report is imported, so there is nothing to compare the work with (run: python -m agentledger task closeout {task_id} --report REPORT_FILE)")
         return warnings
     if verification is None or verification < report:
-        warnings.append("the latest report has not been verified (verify)")
+        warnings.append(f"the latest report has not been verified (run: python -m agentledger verify {task_id})")
     if diff is None or diff < report:
-        warnings.append("no diff has been captured since the latest report (diff, with --base main if the work is committed)")
+        warnings.append(f"no diff has been captured since the latest report (run: python -m agentledger diff {task_id}; add --base main if the work is committed)")
     if verdict == "accepted" and verification is not None and not (note or "").strip():
         latest = [e for e in events if e.get("type") == "verification_recorded" and e["seq"] == verification][0]
         ceiling = latest.get("data", {}).get("mechanical_ceiling")
@@ -1238,7 +1273,7 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | Non
     if verdict in {"needs_changes", "rejected"}:
         review_notes = [e["seq"] for e in events if e.get("type") == "note_recorded" and e.get("data", {}).get("kind") == "review"]
         if not any(seq > report for seq in review_notes):
-            warnings.append("no review note was recorded since the latest report; why the work is not accepted will be lost with the chat (task note --kind review)")
+            warnings.append(f"no review note was recorded since the latest report; why the work is not accepted will be lost with the chat (run: python -m agentledger task note {task_id} --kind review --stdin)")
     return warnings
 
 
@@ -1274,7 +1309,7 @@ def record_verdict(
     if reviewer.strip().casefold() in executors:
         raise StoreError("executor cannot approve own work")
 
-    warnings = verdict_warnings(events, verdict, note)
+    warnings = verdict_warnings(events, verdict, note, task_id)
     if strict and warnings:
         raise StoreError("not recorded (--strict): " + "; ".join(warnings))
 

@@ -4,7 +4,11 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
-Nothing yet.
+- `task closeout TASK-ID --report FILE` (or `--stdin`): after an executor reports, imports the report, captures the diff and verifies, in that order, so the diff cannot be older than the report. It prints the next steps (review note, then `task verdict --strict`) and records no note and no verdict. When HEAD shows no changes and the task's base commit differs from HEAD, the committed work is diffed against the task's base commit (`--base REF` overrides). It checks the diff can be taken before importing, so a refusal leaves nothing half recorded. It warns of a duplicate report, an empty diff and a missing end snapshot.
+- `report template TASK-ID [--out FILE] [--force]`: prints a report skeleton in the repository's executor-report layout with the start state, the changed files (created, modified, deleted, read from Git, committed work included) and the recorded runs (`command => exit N [run-NNNN]`) already filled in, so the report starts in a format that verify reads. The filled lines are drafts for the executor to check.
+- `task closeout --handoff FILE` also writes the full handoff packet to FILE as UTF-8 (so no shell redirection and no encoding problem), and each step prints one line saying what it does.
+- The handoff packet starts with "Ready to review?": whether the report is imported, a diff was captured after it and a verification ran after that diff, with the exact command for every step still missing (the task's base commit filled in for the diff). It also has a "Who does what" section (no verdict is recorded, the reader is the reviewer, the report is a claim and the diff and verification are the evidence, the tool never decides) and a ledger position (event count) so two packets can be ordered.
+- A refused or warned verdict, and `task show`, name the command to run next (`diff`, `verify`, `task closeout`, `task note`), not only the reason.
 
 ## 1.3.1 - 2026-12-10
 
