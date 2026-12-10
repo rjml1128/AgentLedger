@@ -4,7 +4,8 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
-Nothing yet.
+- `task closeout TASK-ID --report FILE` (or `--stdin`): after an executor reports, imports the report, captures the diff and verifies, in that order, so the diff cannot be older than the report. It prints the next steps (review note, then `task verdict --strict`) and records no note and no verdict. When HEAD shows no changes and the task's base commit differs from HEAD, the committed work is diffed against the task's base commit (`--base REF` overrides). It checks the diff can be taken before importing, so a refusal leaves nothing half recorded. It warns of a duplicate report, an empty diff and a missing end snapshot.
+- `report template TASK-ID [--out FILE] [--force]`: prints a report skeleton in the repository's executor-report layout with the start state, the changed files (created, modified, deleted, read from Git, committed work included) and the recorded runs (`command => exit N [run-NNNN]`) already filled in, so the report starts in a format that verify reads. The filled lines are drafts for the executor to check.
 
 ## 1.3.1 - 2026-12-10
 
