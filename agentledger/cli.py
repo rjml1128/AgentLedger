@@ -18,6 +18,7 @@ from agentledger.runs import (
     run_freshness,
     wrapper_exit_code,
 )
+from agentledger.closeout import NEXT_STEPS_HEADER, closeout, report_template
 from agentledger.snapshot import GitError
 from agentledger.store import (
     _git_date_to_utc,
@@ -154,6 +155,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p_close.add_argument("--ci", default=None, choices=VALID_CI, help="The CI result of the merged work, as the person says (green, red or unknown); shown in the packet")
     p_close.add_argument("--note", default=None, help="Why (required with --as abandoned)")
 
+    p_closeout = task_sub.add_parser(
+        "closeout",
+        help="After an executor reports: import the report, capture the diff, then verify, in that order. Records no note and no verdict.",
+    )
+    _add_common_options(p_closeout, suppress_defaults=True)
+    p_closeout.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    closeout_src = p_closeout.add_mutually_exclusive_group(required=True)
+    closeout_src.add_argument("--report", dest="report_file", metavar="FILE", help="Path to the executor's report file")
+    closeout_src.add_argument("--stdin", action="store_true", help="Read the report bytes from stdin")
+    p_closeout.add_argument("--executor", default=None, help="Executor name")
+    p_closeout.add_argument(
+        "--base", default=None, metavar="REF",
+        help="Compare from the merge base of REF and HEAD (committed work); default: HEAD, or the task's base commit when the work is committed and HEAD shows no changes",
+    )
+    p_closeout.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_DIFF_BYTES, help="Refuse a larger diff (default: 2 MiB)")
+
     p_show = task_sub.add_parser("show", help="Show task summary with provenance and unknowns.")
     _add_common_options(p_show, suppress_defaults=True)
     p_show.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
@@ -251,6 +268,15 @@ def _build_parser() -> argparse.ArgumentParser:
     report_src.add_argument("--file", help="Path to report file")
     report_src.add_argument("--stdin", action="store_true", help="Read report bytes from stdin")
     p_import.add_argument("--executor", default=None, help="Executor name")
+
+    p_template = report_sub.add_parser(
+        "template",
+        help="Print a report skeleton for a task, with the start state, changed files and recorded runs already filled in (drafts to check).",
+    )
+    _add_common_options(p_template, suppress_defaults=True)
+    p_template.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_template.add_argument("--out", default=None, metavar="FILE", help="Write the skeleton to FILE instead of printing it")
+    p_template.add_argument("--force", action="store_true", help="With --out: replace FILE if it exists")
 
     p_check = report_sub.add_parser(
         "check",
@@ -527,6 +553,46 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"warning: {warning}", file=sys.stderr)
                 return 0
 
+            if args.task_command == "closeout":
+                raw = _read_input_bytes(args.report_file, args.stdin)
+                res = closeout(
+                    store_dir,
+                    task_id=args.task_id,
+                    repo=args.repo,
+                    report_bytes=raw,
+                    executor=args.executor,
+                    base=args.base,
+                    max_bytes=args.max_bytes,
+                    actor=args.actor,
+                )
+                if args.json:
+                    _print_json(res)
+                    print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+                else:
+                    imp, dif, ver = res["import"], res["diff"], res["verification"]
+                    print(f"1. Imported {imp['report_file']} (sha256={imp['sha256']}, size={imp['size']})")
+                    print(f"2. Recorded {dif['diff_file']} (files={dif['file_count']}, compared from {dif['base_commit']} with the working tree at {dif['head']})")
+                    if res["diff_base_chosen"]:
+                        print(f"   HEAD showed no changes, so the task's base commit {res['diff_base_chosen']} was used as the base")
+                    print(
+                        f"3. Verified {ver['task_id']}: {ver['verification_id']} "
+                        f"ceiling={ver['mechanical_ceiling']} counts={ver['counts']}"
+                    )
+                    for line in _verify_detail_lines(ver):
+                        print(f"   {line}")
+                    print(NEXT_STEPS_HEADER)
+                    print(f"  4. python -m agentledger task note {args.task_id} --kind review --stdin   (the review, then the manual-check or decision notes)")
+                    print(
+                        f"  5. python -m agentledger task verdict {args.task_id} --verdict accepted|needs_changes|rejected|unable_to_verify "
+                        "--reviewer NAME --strict"
+                    )
+                    print("  --strict refuses a verdict while the newest diff is older than the newest report; closeout just recorded both in the right order.")
+                    print(SENSITIVE_DATA_NOTICE)
+                for warning in res["warnings"]:
+                    print(f"warning: {warning}", file=sys.stderr)
+                _warn_no_actor(args)
+                return 0
+
             if args.task_command == "handoff":
                 text = build_handoff(
                     store_dir,
@@ -754,6 +820,23 @@ def main(argv: list[str] | None = None) -> int:
                 if res["file_count"] == 0:
                     print("  the diff is empty: no changes against that base (use --base REF if the work is already committed)")
                 print(SENSITIVE_DATA_NOTICE)
+            return 0
+
+        if args.command == "report" and args.report_command == "template":
+            text = report_template(store_dir, task_id=args.task_id, repo=args.repo)
+            if args.out:
+                target = Path(args.out)
+                if target.exists() and not args.force:
+                    raise StoreError(f"{args.out} already exists (pass --force to replace it)")
+                target.write_bytes(text.encode("utf-8"))
+                print(f"Wrote {args.out}")
+            else:
+                stdout_bytes = getattr(sys.stdout, "buffer", None)
+                if stdout_bytes is not None:
+                    stdout_bytes.write(text.encode("utf-8"))
+                    stdout_bytes.flush()
+                else:
+                    sys.stdout.write(text)
             return 0
 
         if args.command == "report" and args.report_command == "import":
