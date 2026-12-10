@@ -4,6 +4,12 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.3.1 - 2026-12-10
+
+Better handover packets and fewer warnings that mean nothing, from the real handover test on a RecordFlow task and the RecordFlow Desktop orchestrator's review. No change to the snapshot file format (schema stays 0.2.0).
+
 ### Added
 
 - `task prompt --reason TEXT` records in one sentence why a prompt exists (at most 300 characters, shown as reported in `task show` and in the packet timeline).
@@ -22,6 +28,14 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 - A verdict repeated by the same reviewer within twelve hours is marked REPEAT in the packet timeline, with the first line of its note.
 - The packet says when the latest diff is identical to the one before it and counts distinct diffs.
+
+### Fixed
+
+- The test suite no longer fails when the environment variable `AGENTLEDGER_ACTOR` is set (one test assumed it was not).
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`). The ledger still cannot see GitHub (pull requests, CI, merges): a merge or a CI result is known only if someone records it with `task close` (`--commit`, `--ci`) or a note.
 
 ## 1.3.0 - 2026-12-09
 
