@@ -70,7 +70,7 @@ class ShortPacketTests(unittest.TestCase):
             head = text.split("## Timeline")[0]
             self.assertIn("Decision number 7: PR merged", head)
             self.assertNotIn("Decision number 8: PR merged", head)
-            self.assertIn("[2 more review, gate, unverified or decision notes not shown here]", head)
+            self.assertIn("[2 more review, gate, unverified, decision or check notes not shown here]", head)
 
 
 if __name__ == "__main__":
