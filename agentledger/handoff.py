@@ -15,6 +15,7 @@ from typing import Any
 
 from agentledger.snapshot import VERSION
 from agentledger.board import board_rows, executors_seen
+from agentledger import rules as rules_store
 from agentledger.store import StoreError, readiness, _git_date_to_utc, _read_events, _task_dir, decode_report_bytes, get_rules, show_task
 
 DEFAULT_MAX_DIFF_CHARS = 100_000
@@ -333,6 +334,7 @@ def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
         lines.append("- No standing rules are named in this ledger (`agentledger rules set NAME ...` records files, `--outside TEXT` records rules kept elsewhere). Ask the owner whether the project has any.")
     if found:
         lines.append(f"- Found in the repository folder: {', '.join(found)}. Ask the owner for it.")
+    lines.extend(rules_store.packet_lines(store_dir, repo))
     lines.append(
         "- This packet does not contain the owner's standing preferences, the project's decisions, the repository's rules or any other task. "
         "Rules written in a prompt's RULES section are rules of that task unless the owner's rules files say they are standing."

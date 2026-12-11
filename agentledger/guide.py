@@ -35,6 +35,13 @@ run `python -m agentledger COMMAND --help`, or read `python -m agentledger guide
     python -m agentledger task list
   If the project has rule files (AGENTS.md and the like), ask the owner for them, or read them if you can. If it has none, say
   so and treat what the owner tells you as the source. Mark everything else as reported or unknown. Never invent a rule.
+  If the project has rule files but the ledger holds no rules yet, the owner can have the tool list them and confirm after looking:
+    python -m agentledger rules propose --actor owner
+    python -m agentledger rules proposals
+    python -m agentledger rules confirm --all --actor owner
+  A rule that exists in no file (said in chat, kept in a Project memory) is recorded as a claim with its reason:
+    python -m agentledger rules add --kind preference --scope owner --topic "Commit titles" --text "Titles are TASK-ID: summary." --reason "The CI reads them." --actor owner
+  Never put a secret in a rule: entries are copied into every handoff packet.
 
 2. Cold start: ask the owner these questions before you write anything (at most two messages)
 __QUESTIONS__
@@ -82,7 +89,9 @@ __QUESTIONS__
 9. After the work is merged and CI has run, the owner closes the task
     python -m agentledger task close TASK-0001 --as merged --commit COMMIT_HASH --ci green --actor owner
 
-10. Handing over to another orchestrator: save the packet and attach it with the files the packet names
+10. Handing over to another orchestrator: first have the owner run the rules check, which reports rules that look out of date
+    python -m agentledger rules check
+  then save the packet and attach it with the files the packet names
     python -m agentledger task handoff TASK-0001 --out handoff-TASK-0001.txt
   Read the packet before you share it: it contains prompts, reports and diffs.
 """
@@ -142,6 +151,9 @@ After the executor reports
 
 Then look at the result yourself, and record what you saw, not just "passed"
     python -m agentledger task check TASK-0001 --result passed --text "What I opened, what I clicked, what I saw" --actor owner
+
+Before a handover, check that the recorded rules still match the files (it only reports; it changes nothing)
+    python -m agentledger rules check
 
 Save the packet and attach it, with the files it lists, to the chat that reviews the work
     python -m agentledger task handoff TASK-0001 --out handoff-TASK-0001.txt

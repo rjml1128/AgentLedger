@@ -23,6 +23,14 @@ From the handover experiment on a RecordFlow task (a fresh orchestrator with onl
 - After a `needs_changes` verdict the packet says to write the next prompt on the same task and to open a new task only if the scope changes.
 - The packet counts events recorded by `unknown` and says how to fix it.
 
+Rules store (requested by the RecordFlow Desktop orchestrator after reading his real rules files):
+
+- New rules store next to the task events (`rules.jsonl`, append-only). Entries are pointers (a file, folder or `file#Heading`, stored as the place plus size, hash and commit, never a copy of the text) or claims (one to three sentences with an optional reason, for rules that exist in no file), each with a kind (process, preference, syntax, review, mistake) and a scope (project or a role). Commands: `rules add`, `rules propose`, `rules proposals`, `rules confirm`, `rules reject`, `rules retire`, `rules show --kind --scope --since --all`, `rules export`. `rules set`, `rules show` and `rules clear` keep working as before.
+- `rules propose` (the `init --propose` of the design) splits the rules files by heading and proposes one pointer each, with a kind guessed from the heading words. It understands nothing about the text, and nothing is a rule until someone confirms it.
+- A new claim with the same topic and scope replaces the old one (the old one is retired with a pointer to the new). Claims that look like secrets are refused with the kind named and the value never printed; claims are capped at 20 KB together; a claim saved without a reason says so.
+- New `rules check`: only reports. Flags a pointer whose file is missing, empty or changed since it was recorded, a heading that is gone, a folder with new or removed files, claims older than 90 days (`--max-age-days`), duplicate topics, a claim naming a path or AgentLedger command that no longer exists, syntax entries written for an older AgentLedger version, and secret-looking text in claims or pointed files. It prints the files to give a new orchestrator.
+- Every handoff packet prints claims in full with who recorded them and when, the pointers as an index with each file's size and the commit it was recorded at, a line for proposals that are not rules yet, and `rules check: N flags`. A packet with no store entries is unchanged.
+
 ## 1.3.1 - 2026-12-10
 
 Better handover packets and fewer warnings that mean nothing, from the real handover test on a RecordFlow task and the RecordFlow Desktop orchestrator's review. No change to the snapshot file format (schema stays 0.2.0).
