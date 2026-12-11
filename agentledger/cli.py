@@ -19,6 +19,7 @@ from agentledger.runs import (
     wrapper_exit_code,
 )
 from agentledger.closeout import NEXT_STEPS_HEADER, closeout, report_template
+from agentledger import rules as rules_store
 from agentledger.guide import TOPICS as GUIDE_TOPICS, guide_text
 from agentledger.snapshot import GitError
 from agentledger.store import (
@@ -276,10 +277,49 @@ def _build_parser() -> argparse.ArgumentParser:
         "--outside", action="append", default=None, metavar="TEXT",
         help="Standing rules that are NOT in the repository, in plain words (repeat for more), for example: \"planner's Claude Project memory: commit trailers\"",
     )
-    p_rules_show = rules_sub.add_parser("show", help="Print the recorded names")
+    p_rules_show = rules_sub.add_parser("show", help="Print the recorded names and the rules store (confirmed entries; --all for every status)")
     _add_common_options(p_rules_show, suppress_defaults=True)
-    p_rules_clear = rules_sub.add_parser("clear", help="Forget the recorded names")
+    p_rules_show.add_argument("--kind", choices=rules_store.KINDS, default=None, help="Only entries of this kind")
+    p_rules_show.add_argument("--scope", choices=rules_store.SCOPES, default=None, help="Only entries of this scope")
+    p_rules_show.add_argument("--since", default=None, metavar="DATE", help="Only entries added or changed on or after this date (YYYY-MM-DD)")
+    p_rules_show.add_argument("--all", action="store_true", help="Include proposed, rejected and retired entries")
+    p_rules_clear = rules_sub.add_parser("clear", help="Forget the names recorded by rules set (the rules store is not touched)")
     _add_common_options(p_rules_clear, suppress_defaults=True)
+    p_rules_add = rules_sub.add_parser("add", help="Record a claim (a rule that exists in no file) or, with --pointer, a rule file or heading")
+    _add_common_options(p_rules_add, suppress_defaults=True)
+    p_rules_add.add_argument("--kind", choices=rules_store.KINDS, required=True, help="process, preference, syntax, review or mistake")
+    p_rules_add.add_argument("--scope", choices=rules_store.SCOPES, default="project", help="Whom the rule is for (default: project)")
+    p_rules_add.add_argument("--topic", default=None, help="Claim: a few words that name it; a new claim with the same topic and scope replaces the old one")
+    p_rules_add.add_argument("--text", default=None, help="Claim: one to three sentences")
+    p_rules_add.add_argument("--reason", default=None, help="Claim: why the rule exists (entries with a reason are repeated wrongly less often)")
+    p_rules_add.add_argument("--pointer", default=None, metavar="PATH", help="Instead of a claim: a file, folder or file#Heading in the repository; only the place and a hash are stored")
+    p_rules_add.add_argument("--supersedes", default=None, metavar="ID", help="Also retire this entry (for example R-003)")
+    p_rules_add.add_argument("--propose", action="store_true", help="Store the claim as a proposal that someone must confirm")
+    p_rules_add.add_argument("--tool-version", default=None, metavar="X.Y.Z", help="Syntax claims: the AgentLedger version the commands were written for (default: installed)")
+    p_rules_propose = rules_sub.add_parser("propose", help="Propose one pointer per heading of the rules files (default AGENTS.md, CLAUDE.md, CONTRIBUTING.md, docs guides); nothing becomes a rule until confirmed")
+    _add_common_options(p_rules_propose, suppress_defaults=True)
+    p_rules_propose.add_argument("files", nargs="*", help="Rules files in the repository (default: the usual names)")
+    p_rules_proposals = rules_sub.add_parser("proposals", help="List proposed entries that wait for rules confirm or rules reject")
+    _add_common_options(p_rules_proposals, suppress_defaults=True)
+    p_rules_confirm = rules_sub.add_parser("confirm", help="Confirm proposed entries (records the file's size, hash and commit now)")
+    _add_common_options(p_rules_confirm, suppress_defaults=True)
+    p_rules_confirm.add_argument("ids", nargs="*", help="Entry ids, for example R-001 R-002")
+    p_rules_confirm.add_argument("--all", action="store_true", help="Confirm every proposed entry")
+    p_rules_confirm.add_argument("--kind", choices=rules_store.KINDS, default=None, help="Change the kind while confirming")
+    p_rules_confirm.add_argument("--scope", choices=rules_store.SCOPES, default=None, help="Change the scope while confirming")
+    p_rules_reject = rules_sub.add_parser("reject", help="Reject proposed entries")
+    _add_common_options(p_rules_reject, suppress_defaults=True)
+    p_rules_reject.add_argument("ids", nargs="+", help="Entry ids")
+    p_rules_retire = rules_sub.add_parser("retire", help="Retire a confirmed entry that no longer holds")
+    _add_common_options(p_rules_retire, suppress_defaults=True)
+    p_rules_retire.add_argument("ids", nargs="+", help="Entry ids")
+    p_rules_retire.add_argument("--reason", default=None, help="Why it no longer holds")
+    p_rules_export = rules_sub.add_parser("export", help="Print confirmed entries as text ending in a SHA-256 line, to commit if the owner wants a copy")
+    _add_common_options(p_rules_export, suppress_defaults=True)
+    p_rules_export.add_argument("--out", default=None, help="Write to this file (UTF-8) instead of printing")
+    p_rules_check = rules_sub.add_parser("check", help="Report rules that look out of date or unsafe; only reports, never blocks. Run before a handover")
+    _add_common_options(p_rules_check, suppress_defaults=True)
+    p_rules_check.add_argument("--max-age-days", type=int, default=rules_store.DEFAULT_MAX_AGE_DAYS, help="Flag claims older than this (0 turns it off; default %(default)s)")
 
     # report ...
     report_parser = subparsers.add_parser("report", help="Manage executor/human reports.")
@@ -323,6 +363,16 @@ def _read_input_bytes(file_path: str | None, from_stdin: bool) -> bytes:
         return Path(file_path).read_bytes()
     except OSError as exc:
         raise StoreError(f"failed to read input file {file_path}: {exc}") from exc
+
+
+def _print_utf8(text: str) -> None:
+    """Print text that may hold any character a person typed (a legacy Windows console cannot encode all of them)."""
+    out = getattr(sys.stdout, "buffer", None)
+    if out is not None:
+        out.write(text.encode("utf-8"))
+        out.flush()
+    else:
+        sys.stdout.write(text)
 
 
 def _print_json(data: Any) -> None:
@@ -527,14 +577,97 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.rules_command == "show":
                 rec = get_rules(store_dir)
+                shown = rules_store.filter_entries(rules_store.list_entries(store_dir), status=None if args.all else "confirmed", kind=args.kind, scope=args.scope, since=args.since)
                 if args.json:
-                    _print_json(rec or {"names": []})
-                elif rec:
-                    print(f"Rules files (recorded by {rec.get('set_by') or 'unknown'} at {rec.get('set_at')}): {'; '.join(rec['names']) or '(none)'}")
-                    if rec.get("outside"):
-                        print(f"Rules outside the repository: {'; '.join(rec['outside'])}")
+                    out = dict(rec or {"names": []})
+                    out["entries"] = shown
+                    _print_json(out)
                 else:
-                    print("No rules files are recorded. Use: rules set NAME ...")
+                    lines: list[str] = []
+                    if rec:
+                        lines.append(f"Rules files (recorded by {rec.get('set_by') or 'unknown'} at {rec.get('set_at')}): {'; '.join(rec['names']) or '(none)'}")
+                        if rec.get("outside"):
+                            lines.append(f"Rules outside the repository: {'; '.join(rec['outside'])}")
+                    has_any = bool(rules_store.list_entries(store_dir))
+                    if not rec and not has_any:
+                        lines.append("No rules files are recorded. Use: rules set NAME ... (or rules add / rules propose for the rules store)")
+                    if shown:
+                        lines.append("Rules store:")
+                        lines += ["  " + rules_store.entry_line(e) for e in shown]
+                    elif rec or has_any:
+                        lines.append("Rules store: no entries match" + ("" if args.all else " (only confirmed ones are shown; --all adds proposed, rejected and retired)"))
+                    _print_utf8("\n".join(lines) + "\n")
+                return 0
+            if args.rules_command == "add":
+                if args.pointer:
+                    if args.text or args.topic or args.reason or args.propose:
+                        raise StoreError("--pointer stores a place, not words: leave out --text, --topic, --reason and --propose")
+                    res = rules_store.add_pointer(store_dir, Path(args.repo), spec=args.pointer, kind=args.kind, scope=args.scope, actor=args.actor)
+                    snap = res["snap"]
+                    if args.json:
+                        _print_json(res)
+                    else:
+                        print(f"Recorded {res['id']}: pointer {args.pointer} at {snap.get('commit', 'unknown')}")
+                else:
+                    res = rules_store.add_claim(store_dir, kind=args.kind, scope=args.scope, topic=args.topic or "", text=args.text or "", reason=args.reason,
+                                                actor=args.actor, proposed=args.propose, supersedes=args.supersedes, tool_version=args.tool_version)
+                    if args.json:
+                        _print_json(res)
+                    else:
+                        print(f"Recorded {res['id']} ({res['status']})" + (f", replacing {', '.join(res['replaced'])}" if res["replaced"] else ""))
+                        if not res["has_reason"]:
+                            print("note: no --reason given; entries that say why are the ones later readers get right.")
+                if not args.json:
+                    print(rules_store.SHARED_NOTICE)
+                _warn_no_actor(args)
+                return 0
+            if args.rules_command == "propose":
+                res = rules_store.propose(store_dir, Path(args.repo), args.files or None, actor=args.actor)
+                if args.json:
+                    _print_json(res)
+                else:
+                    for item in res["created"]:
+                        print(f"proposed {item['id']}: {item['kind']}  {item['label']}")
+                    print(f"{len(res['created'])} proposed, {res['skipped_known']} already known" + (f", not found: {', '.join(res['missing'])}" if res["missing"] else "") + (f"; stopped at {rules_store.MAX_PROPOSALS_PER_RUN}, run again for the rest" if res["capped"] else ""))
+                    print("Nothing is a rule yet. Look at `rules proposals`, then `rules confirm ID ...` (or `--all`) or `rules reject ID ...`.")
+                _warn_no_actor(args)
+                return 0
+            if args.rules_command == "proposals":
+                items = rules_store.filter_entries(rules_store.list_entries(store_dir), status="proposed")
+                if args.json:
+                    _print_json(items)
+                else:
+                    _print_utf8(("\n".join(rules_store.entry_line(e) for e in items) if items else "No proposed entries.") + "\n")
+                return 0
+            if args.rules_command in ("confirm", "reject", "retire"):
+                done = rules_store.change_status(
+                    store_dir, Path(args.repo), args.ids, args.rules_command, actor=args.actor, reason=getattr(args, "reason", None),
+                    kind=getattr(args, "kind", None), scope=getattr(args, "scope", None), all_proposed=getattr(args, "all", False),
+                )
+                if args.json:
+                    _print_json({"changed": done, "action": args.rules_command})
+                else:
+                    print(f"{args.rules_command}: {', '.join(done)}")
+                _warn_no_actor(args)
+                return 0
+            if args.rules_command == "export":
+                text = rules_store.export_text(store_dir)
+                if args.out:
+                    Path(args.out).write_bytes(text.encode("utf-8"))
+                    print(f"Wrote {args.out}")
+                else:
+                    _print_utf8(text)
+                return 0
+            if args.rules_command == "check":
+                res = rules_store.check(store_dir, Path(args.repo), max_age_days=args.max_age_days)
+                if args.json:
+                    _print_json(res)
+                else:
+                    lines = [f"- {f['id']} {f['message']}" for f in res["flags"]]
+                    if res["attach"]:
+                        lines.append("Files to give the new orchestrator (as they are now): " + ", ".join(res["attach"][:60]))
+                    lines.append(f"rules check: {len(res['flags'])} flag{'s' if len(res['flags']) != 1 else ''} (a report only; nothing was changed)")
+                    _print_utf8("\n".join(lines) + "\n")
                 return 0
             removed = clear_rules(store_dir)
             print("Cleared." if removed else "Nothing was recorded.")
