@@ -33,7 +33,8 @@ VALID_DISPATCH_STATES = ("prepared", "attempted", "acknowledged", "uncertain")
 VALID_VERDICTS = ("accepted", "needs_changes", "rejected", "unable_to_verify")
 VALID_CI = ("green", "red", "unknown")
 MAX_PROMPT_REASON_CHARS = 300
-VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other")
+VALID_NOTE_KINDS = ("review", "decision", "gate", "unverified", "other", "check")
+VALID_CHECK_RESULTS = ("passed", "failed", "partial")
 VALID_CLOSURES = ("merged", "superseded", "abandoned")
 SENSITIVE_DATA_NOTICE = "Records may contain sensitive data; the store is local and untracked."
 EXPORT_NOTICE = "Export may contain sensitive prompts, reports and paths."
@@ -898,6 +899,7 @@ def record_note(
     kind: str,
     prompt_number: int | None = None,
     report_number: int | None = None,
+    result: str | None = None,
     actor: str = "unknown",
 ) -> dict[str, Any]:
     """Store a note verbatim (a review, an owner decision, an open gate, what was not verified).
@@ -909,6 +911,8 @@ def record_note(
         raise StoreError(f"invalid note kind {kind!r}; expected one of {VALID_NOTE_KINDS}")
     if not decode_report_bytes(raw_bytes).strip():
         raise StoreError("the note is empty; nothing was stored")
+    if result is not None and result not in VALID_CHECK_RESULTS:
+        raise StoreError(f"invalid check result {result!r}; expected one of {VALID_CHECK_RESULTS}")
     ensure_store(store_dir)
     tdir = _task_dir(store_dir, task_id)
     if prompt_number is not None and not (tdir / "prompts" / f"prompt-{prompt_number:04d}.md").is_file():
@@ -929,6 +933,8 @@ def record_note(
         data["prompt_number"] = prompt_number
     if report_number is not None:
         data["report_number"] = report_number
+    if result is not None:
+        data["result"] = result
     event = _append_event(tdir, event_type="note_recorded", actor=actor, provenance="reported", data=data)
     return {
         "task_id": task_id,
@@ -1071,6 +1077,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
             "note_number": e["data"]["note_number"],
             "filename": e["data"]["filename"],
             "kind": e["data"]["kind"],
+            "result": e["data"].get("result"),
             "sha256": e["data"]["sha256"],
             "size": e["data"]["size"],
             "prompt_number": e["data"].get("prompt_number"),
@@ -1269,6 +1276,13 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | Non
         if ceiling in {"unable_to_verify", "needs_changes"}:
             warnings.append(
                 f"accepted, but the latest verification ceiling is {ceiling}; give the reason with --note (the reasons are in the verification file)"
+            )
+    if verdict == "accepted":
+        checks = [e for e in events if e.get("type") == "note_recorded" and e.get("data", {}).get("kind") == "check" and e.get("data", {}).get("result")]
+        if checks and checks[-1]["data"]["result"] in {"failed", "partial"}:
+            warnings.append(
+                f"accepted, but the latest manual check is {checks[-1]['data']['result']}; record a later passing check "
+                f"(python -m agentledger task check {task_id} --result passed --text WHAT_YOU_SAW) or give needs_changes"
             )
     if verdict in {"needs_changes", "rejected"}:
         review_notes = [e["seq"] for e in events if e.get("type") == "note_recorded" and e.get("data", {}).get("kind") == "review"]

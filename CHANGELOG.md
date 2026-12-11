@@ -4,11 +4,24 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
+- New `guide [orchestrator|executor|reviewer|owner]`: prints the workflow for that role from text inside the package (no skill files, no repository needed), including eleven cold-start questions to ask the owner, the exact commands in order, who runs what, and the pitfalls seen in practice (prompt as a file, one `--allowed` list, prompt 2 on the same task, no guessed flags). The delegate procedure carries the same questions. A test parses every command line in the guides against the real command line.
+
+Closeout and handover readiness:
+
 - `task closeout TASK-ID --report FILE` (or `--stdin`): after an executor reports, imports the report, captures the diff and verifies, in that order, so the diff cannot be older than the report. It prints the next steps (review note, then `task verdict --strict`) and records no note and no verdict. When HEAD shows no changes and the task's base commit differs from HEAD, the committed work is diffed against the task's base commit (`--base REF` overrides). It checks the diff can be taken before importing, so a refusal leaves nothing half recorded. It warns of a duplicate report, an empty diff and a missing end snapshot.
 - `report template TASK-ID [--out FILE] [--force]`: prints a report skeleton in the repository's executor-report layout with the start state, the changed files (created, modified, deleted, read from Git, committed work included) and the recorded runs (`command => exit N [run-NNNN]`) already filled in, so the report starts in a format that verify reads. The filled lines are drafts for the executor to check.
 - `task closeout --handoff FILE` also writes the full handoff packet to FILE as UTF-8 (so no shell redirection and no encoding problem), and each step prints one line saying what it does.
 - The handoff packet starts with "Ready to review?": whether the report is imported, a diff was captured after it and a verification ran after that diff, with the exact command for every step still missing (the task's base commit filled in for the diff). It also has a "Who does what" section (no verdict is recorded, the reader is the reviewer, the report is a claim and the diff and verification are the evidence, the tool never decides) and a ledger position (event count) so two packets can be ordered.
 - A refused or warned verdict, and `task show`, name the command to run next (`diff`, `verify`, `task closeout`, `task note`), not only the reason.
+
+From the handover experiment on a RecordFlow task (a fresh orchestrator with only the packet and attachments):
+
+- Fix: repeating `--allowed` or `--excluded` on `task new` now accumulates every occurrence. Before, argparse kept only the last occurrence, so `--allowed a/ --allowed b/` silently allowed only `b/`.
+- New `task check TASK-ID --result passed|failed|partial --text TEXT` (or `--file`, `--stdin`): records the owner's manual check of the work as its own kind of note, with a result. The packet shows it first under "Read this first" (or says none is recorded), and `task verdict --strict` refuses `accepted` while the latest check is `failed` or `partial`. `task note --kind check` is not accepted; use `task check`. The mechanical verify ceiling is unchanged: a person's check is reported evidence, not a mechanical result.
+- The packet has a "Commands for the owner" section with the task id filled in and copy-ready blocks (review note in PowerShell and bash, manual check, verdict, close, packet file with `--out`), for orchestrators that cannot run commands. Placeholders are capitalised words (REVIEWER_NAME), never angle brackets, which PowerShell reads as redirection.
+- Standing rule names are expanded to the files behind them with sizes (a folder becomes its files; a missing name is flagged), so the owner knows what to attach.
+- After a `needs_changes` verdict the packet says to write the next prompt on the same task and to open a new task only if the scope changes.
+- The packet counts events recorded by `unknown` and says how to fix it.
 
 ## 1.3.1 - 2026-12-10
 

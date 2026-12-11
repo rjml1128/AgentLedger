@@ -19,6 +19,7 @@ from agentledger.runs import (
     wrapper_exit_code,
 )
 from agentledger.closeout import NEXT_STEPS_HEADER, closeout, report_template
+from agentledger.guide import TOPICS as GUIDE_TOPICS, guide_text
 from agentledger.snapshot import GitError
 from agentledger.store import (
     _git_date_to_utc,
@@ -26,6 +27,7 @@ from agentledger.store import (
     EXPORT_NOTICE,
     SENSITIVE_DATA_NOTICE,
     StoreError,
+    VALID_CHECK_RESULTS,
     VALID_CI,
     VALID_CLOSURES,
     VALID_DISPATCH_STATES,
@@ -89,8 +91,8 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_options(p_new, suppress_defaults=True)
     p_new.add_argument("--title", required=True, help="Short task title")
     p_new.add_argument("--objective", required=True, help="Task objective")
-    p_new.add_argument("--allowed", nargs="*", default=[], help="Allowed scope paths")
-    p_new.add_argument("--excluded", nargs="*", default=[], help="Excluded scope paths")
+    p_new.add_argument("--allowed", nargs="*", action="extend", default=[], help="Allowed scope paths (may be repeated; every occurrence counts)")
+    p_new.add_argument("--excluded", nargs="*", action="extend", default=[], help="Excluded scope paths (may be repeated; every occurrence counts)")
     p_new.add_argument(
         "--check", action="append", default=[], metavar="COMMAND",
         help="Required check: a command that must have a passing recorded run on the final state (repeatable)",
@@ -116,7 +118,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_note = task_sub.add_parser("note", help="Store a note verbatim (a review, an owner decision, an open gate, what was not verified).")
     _add_common_options(p_note, suppress_defaults=True)
     p_note.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
-    p_note.add_argument("--kind", required=True, choices=VALID_NOTE_KINDS, help="What the note is")
+    p_note.add_argument("--kind", required=True, choices=[k for k in VALID_NOTE_KINDS if k != "check"], help="What the note is (a manual check has its own command: task check)")
     p_note.add_argument("--prompt", type=int, default=None, help="Prompt number the note is about")
     p_note.add_argument("--report", type=int, default=None, help="Report number the note is about")
     note_src = p_note.add_mutually_exclusive_group(required=True)
@@ -137,6 +139,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-diff-chars", type=int, default=DEFAULT_MAX_DIFF_CHARS,
         help="Leave the diff text out when it is longer than this (default: 100000)",
     )
+
+    p_check = task_sub.add_parser(
+        "check",
+        help="Record the owner's manual check of the work (what was looked at on screen or in use) with a result: passed, failed or partial.",
+    )
+    _add_common_options(p_check, suppress_defaults=True)
+    p_check.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
+    p_check.add_argument("--result", required=True, choices=VALID_CHECK_RESULTS, help="The outcome of the check")
+    p_check.add_argument("--prompt", type=int, default=None, help="Prompt number the check is about")
+    p_check.add_argument("--report", type=int, default=None, help="Report number the check is about")
+    check_src = p_check.add_mutually_exclusive_group(required=True)
+    check_src.add_argument("--text", help="What was checked and what was seen (a sentence or more)")
+    check_src.add_argument("--file", help="Path to a file with that text")
+    check_src.add_argument("--stdin", action="store_true", help="Read that text from stdin")
 
     p_dispatch = task_sub.add_parser("dispatch", help="Record a dispatch state for a task.")
     _add_common_options(p_dispatch, suppress_defaults=True)
@@ -205,6 +221,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_snap.add_argument("--note", default=None, help="Optional note")
     p_snap.add_argument("--force", action="store_true", help="Allow snapshot from a different repository")
     p_snap.add_argument("--no-hash", action="store_true", help="Disable content hashing in snapshot")
+
+    # guide ...
+    p_guide = subparsers.add_parser(
+        "guide",
+        help="Print a guide to the workflow for an orchestrator, executor, reviewer or owner (works without a repository).",
+    )
+    _add_common_options(p_guide, suppress_defaults=True)
+    p_guide.add_argument("topic", nargs="?", choices=sorted(GUIDE_TOPICS), default=None, help="Who the guide is for (omit to list them)")
 
     # diff ...
     p_diff = subparsers.add_parser(
@@ -478,6 +502,16 @@ def main(argv: list[str] | None = None) -> int:
                     print(line)
             return 0 if not res["problems"] else 1
 
+        if args.command == "guide":
+            text = guide_text(args.topic)
+            stdout_bytes = getattr(sys.stdout, "buffer", None)
+            if stdout_bytes is not None:
+                stdout_bytes.write(text.encode("utf-8"))
+                stdout_bytes.flush()
+            else:
+                sys.stdout.write(text)
+            return 0
+
         store_dir = resolve_store_dir(args.repo, args.store)
 
         if args.command == "rules":
@@ -649,6 +683,34 @@ def main(argv: list[str] | None = None) -> int:
                     print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
                 else:
                     print(f"Recorded {res['note_file']} (kind={res['kind']}, sha256={res['sha256']}, size={res['size']})")
+                    print(SENSITIVE_DATA_NOTICE)
+                _warn_no_actor(args)
+                return 0
+
+            if args.task_command == "check":
+                if args.text is not None:
+                    body = args.text.encode("utf-8")
+                else:
+                    body = _read_input_bytes(args.file, args.stdin)
+                text = decode_report_bytes(body).strip()
+                raw = f"Manual check: {args.result}\n\n{text}\n".encode("utf-8")
+                res = record_note(
+                    store_dir,
+                    task_id=args.task_id,
+                    raw_bytes=raw,
+                    kind="check",
+                    prompt_number=args.prompt,
+                    report_number=args.report,
+                    result=args.result,
+                    actor=args.actor,
+                ) if text else None
+                if res is None:
+                    raise StoreError("the check text is empty; say what was checked and what was seen; nothing was stored")
+                if args.json:
+                    _print_json(res)
+                    print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+                else:
+                    print(f"Recorded manual check ({args.result}) {res['note_file']} (sha256={res['sha256']}, size={res['size']})")
                     print(SENSITIVE_DATA_NOTICE)
                 _warn_no_actor(args)
                 return 0

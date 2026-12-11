@@ -63,7 +63,7 @@ class SkillFilesTests(unittest.TestCase):
     def test_every_documented_option_exists_in_the_help(self) -> None:
         text = (SKILL / "references" / "CLI.md").read_text(encoding="utf-8")
         combined = ""
-        for command in ("task new", "task prompt", "task note", "task handoff", "task dispatch", "task show", "task list", "task close", "task verdict", "snapshot", "diff", "report import", "report check", "verify", "run", "export", "rules set", "task closeout", "report template"):
+        for command in ("task new", "task prompt", "task note", "task handoff", "task dispatch", "task show", "task list", "task close", "task verdict", "snapshot", "diff", "report import", "report check", "verify", "run", "export", "rules set", "task closeout", "report template", "task check", "guide"):
             combined += subprocess.run([sys.executable, "-m", "agentledger", *command.split(), "--help"],
                                        cwd=ROOT, capture_output=True, text=True, timeout=60).stdout
         for option in sorted(set(re.findall(r"`(--[a-z][a-z0-9-]+)", text))):

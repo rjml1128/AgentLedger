@@ -129,6 +129,12 @@ def _next_action(info: dict[str, Any], events: list[dict[str, Any]] | None = Non
     return (
         f"A verdict is recorded: {verdict['verdict']} by {verdict['reviewer']}. After needs_changes or rejected, write the next prompt; "
         "after accepted, the steps that remain (CI, merge) belong to the owner."
+        + (
+            f" After needs_changes, write prompt {prompts[-1]['prompt_number'] + 1} on this same task (`task prompt {info['task_id']} --file PROMPT_FILE --reason WHY`, then `task dispatch`); "
+            "open a new task only if the scope changes."
+            if verdict["verdict"] == "needs_changes"
+            else ""
+        )
     )
 
 
@@ -302,6 +308,25 @@ def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
     who = (rules.get("set_by") or "unknown") if rules else "unknown"
     if names:
         lines.append(f"- In the repository (names only, recorded by {who}): {'; '.join(names)}. Ask the owner for these files before you continue.")
+    if names and repo is not None:
+        listed: list[str] = []
+        for name in names:
+            target = Path(repo) / name.strip().strip("/\\")
+            try:
+                if target.is_dir():
+                    files = sorted(f for f in target.rglob("*") if f.is_file() and ".git" not in f.relative_to(repo).parts)
+                    listed += [f"{f.relative_to(repo).as_posix()} ({f.stat().st_size} bytes)" for f in files[:40]]
+                    if len(files) > 40:
+                        listed.append(f"... and {len(files) - 40} more under {name}")
+                    if not files:
+                        listed.append(f"{name} (folder is empty)")
+                elif target.is_file():
+                    listed.append(f"{name} ({target.stat().st_size} bytes)")
+                else:
+                    listed.append(f"{name} (NOT FOUND in the repository folder on the owner's computer)")
+            except OSError:
+                listed.append(f"{name} (could not be read)")
+        lines.append("- The files behind those names, as the owner's computer has them now: " + "; ".join(listed) + ". Attach these to the review chat.")
     if outside:
         lines.append(f"- NOT in the repository (recorded by {who}): {'; '.join(outside)}. The owner has to give you these directly; nothing in this packet or the repository contains them.")
     if not names and not outside:
@@ -375,6 +400,15 @@ def build_handoff(
     add(f"- Ledger position: {len(events)} events recorded for this task so far (last event number {events[-1]['seq'] if events else 0}). A packet made later has a higher number; compare the two to see whether anything was added.")
     add("")
     add("## Read this first")
+    checks_made = [n for n in info["notes"] if n["kind"] == "check"]
+    if checks_made:
+        last = checks_made[-1]
+        add(f"- Manual check by the owner [reported]: {last.get('result') or 'no result recorded'} ({len(checks_made)} recorded; the latest is by {last.get('actor') or 'unknown'} at {last['at']}; text in the notes)")
+    else:
+        add(f"- Manual check by the owner: none recorded. If the owner looked at the work on screen or in use, record what was seen (`task check {info['task_id']} --result passed --text WHAT_YOU_SAW`); the packet and a later reviewer rely on it.")
+    unnamed = sum(1 for e in events if e.get("actor") in (None, "", "unknown"))
+    if unnamed:
+        add(f"- {unnamed} event(s) in this task are recorded by 'unknown': nobody can tell who did them. Pass --actor NAME or set AGENTLEDGER_ACTOR once.")
     add(f"- Next safe action (derived from recorded events, not a decision): {_next_action(info, events)}")
     add("- The ledger does not see GitHub: whether a pull request was opened, CI passed or the work was merged is not recorded here unless a note says so. Ask the owner, and record the answer as a note (`task note --kind decision`).")
     add("- Do not give a verdict from a summary: read the latest prompt, report, diff and notes " + where + " first.")
@@ -386,11 +420,11 @@ def build_handoff(
     reviews = [n for n in notes if n["kind"] == "review"]
     add(f"- Review notes: {len(reviews)}" + (f" (the reviewer's reasons; first lines just below, full text {where})" if reviews else ""))
     add(f"- Decision notes: {len(decisions)}" + (f" (owner decisions and outcomes recorded outside the evidence; first lines just below, full text {where})" if decisions else " (decisions the owner made in chat are not here unless someone recorded them)"))
-    digest = [n for n in notes if n["kind"] in ("review", "gate", "unverified", "decision")]
+    digest = [n for n in notes if n["kind"] in ("review", "gate", "unverified", "decision", "check")]
     for n in digest[:8]:
         add(f"  - {n['filename']} [{n['kind']}] by {n.get('actor') or 'unknown'}: {_first_line(_read_text(tdir / 'notes' / n['filename']))}")
     if len(digest) > 8:
-        add(f"  - [{len(digest) - 8} more review, gate, unverified or decision notes not shown here]")
+        add(f"  - [{len(digest) - 8} more review, gate, unverified, decision or check notes not shown here]")
     seen_hash: dict[str, int] = {}
     for p in prompts:
         first = seen_hash.setdefault(p["normalized_sha256"], p["prompt_number"])
@@ -416,6 +450,38 @@ def build_handoff(
     out.extend(_rules_lines(store_dir, repo))
     add("")
 
+    add("## Commands for the owner")
+    add("A chat orchestrator cannot run these; the owner does. One block per step, one step at a time. Replace the capitalised words (TASK, REVIEWER_NAME and so on); never type the angle brackets of a placeholder in PowerShell. Use `agentledger` instead of `python -m agentledger` only if it is installed.")
+    tid = info["task_id"]
+    add("- Review note (PowerShell, then bash):")
+    add("  ```")
+    add(f"  @\"")
+    add("  THE REVIEW TEXT")
+    add(f"  \"@ | python -m agentledger task note {tid} --kind review --stdin")
+    add("  ```")
+    add("  ```")
+    add(f"  python -m agentledger task note {tid} --kind review --stdin <<'EOF'")
+    add("  THE REVIEW TEXT")
+    add("  EOF")
+    add("  ```")
+    add("- Manual check, after looking at the work yourself (result is passed, failed or partial; say what you saw):")
+    add("  ```")
+    add(f"  python -m agentledger task check {tid} --result passed --text \"WHAT YOU SAW\"")
+    add("  ```")
+    add("- Verdict, made by the reviewer after reading the report, the diff and the verification (VERDICT is one of accepted, needs_changes, rejected, unable_to_verify; the reviewer's own name, never the executor's):")
+    add("  ```")
+    add(f"  python -m agentledger task verdict {tid} --verdict VERDICT --reviewer REVIEWER_NAME --strict --note \"REASON\"")
+    add("  ```")
+    add("- After needs_changes: write the next prompt on THIS task (`task prompt` then `task dispatch`); open a new task only if the scope changes.")
+    add("- After the work is merged and CI has run:")
+    add("  ```")
+    add(f"  python -m agentledger task close {tid} --as merged --commit COMMIT_HASH --ci green")
+    add("  ```")
+    add("- Save this packet to a file (UTF-8, no BOM) to attach it to a chat:")
+    add("  ```")
+    add(f"  python -m agentledger task handoff {tid} --out handoff-{tid}.txt")
+    add("  ```")
+    add("")
     add("## Timeline [derived from recorded events; times are UTC]")
     out.extend(timeline_lines(events, prompt_labels) or ["(no events)"])
     add("")
