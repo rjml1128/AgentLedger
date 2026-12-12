@@ -21,7 +21,8 @@ def ev(seq: int, kind: str, actor: str = "owner", at: str = "2026-12-08T10:00:00
 
 class PromptLabelTests(unittest.TestCase):
     def test_label_is_the_first_heading_else_the_first_line(self) -> None:
-        self.assertEqual(_prompt_label("intro line\n\n# Task: move the panel\nbody\n"), "Task: move the panel")
+        self.assertEqual(_prompt_label("intro line\n\n# Task: move the panel\nbody\n"), "intro line")
+        self.assertEqual(_prompt_label("# Task: move the panel\nbody\n"), "Task: move the panel")
         self.assertEqual(_prompt_label("\n\nFix the CSS regression\nmore\n"), "Fix the CSS regression")
         self.assertEqual(_prompt_label(""), "(empty)")
         self.assertTrue(_prompt_label("# " + "x" * 300).endswith("..."))

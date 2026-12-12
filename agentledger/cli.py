@@ -393,6 +393,7 @@ _FRESHNESS_TEXT = {
     "unchanged": " [workspace unchanged since this run]",
     "changed": " [workspace CHANGED since this run: its result may be stale]",
     "unknown": " [freshness unknown: digests cannot be compared]",
+    "earlier_prompt": " [recorded under an earlier prompt: not compared with the workspace]",
 }
 
 
@@ -914,8 +915,10 @@ def main(argv: list[str] | None = None) -> int:
                 info = show_task(store_dir, task_id=args.task_id)
                 if args.workspace:
                     current = current_workspace_digest(args.repo)
+                    latest_prompt = max((p["prompt_number"] for p in info["prompts"]), default=None)
                     for run in info["runs"]:
-                        run["freshness"] = run_freshness(run, current)
+                        earlier = latest_prompt is not None and run.get("after_prompt") is not None and run["after_prompt"] < latest_prompt
+                        run["freshness"] = "earlier_prompt" if earlier else run_freshness(run, current)
                 if args.json:
                     _print_json(info)
                 else:

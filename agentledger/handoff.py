@@ -45,18 +45,9 @@ def _first_line(text: str) -> str:
 
 
 def _prompt_label(text: str) -> str:
-    """The first heading (or, without one, the first line) of a prompt, as a one-line label."""
-    first = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if first is None:
-            first = stripped
-        if stripped.startswith("#"):
-            first = stripped
-            break
-    label = (first or "").lstrip("#").strip().strip("*").strip()
+    """The first non-empty line of a prompt (without heading marks or emphasis), as a one-line label."""
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    label = first.lstrip("#").strip().strip("*").strip()
     return (label[:100] + "...") if len(label) > 100 else (label or "(empty)")
 
 

@@ -36,6 +36,11 @@ Project handoff:
 - New `project handoff [--out FILE] [--closed N]`: one page about the whole repository's ledger, generated when asked (with the time and the tool version) and not meant to be committed. It lists the repository state, the open tasks with phase and next action, what needs attention (a task merged with no verdict, no commit or no CI result, a merge with CI red, an accepted task not closed), the newest closed tasks with commit and CI, the standing rules, and which plan files (`docs/TASKS.md`, `ROADMAP.md` and the like) exist. It says plainly that the project's own plan, not the tool, decides the next step, and that nothing was checked against GitHub.
 - The rule index in a packet is now one line per file (size, the commit it was recorded at, and the recorded parts grouped by kind) instead of one entry per heading, so 23 pointers no longer fill a page. A packet no longer says "No standing rules are named" or "Found in the repository folder: AGENTS.md" when the rules store already holds confirmed entries or a pointer to that file.
 
+Stale runs and prompt labels:
+
+- `task show --workspace` no longer calls every run of a task "workspace CHANGED" once a fix pass exists. A run recorded under an earlier prompt is marked "recorded under an earlier prompt: not compared with the workspace"; only the latest prompt's runs (and runs before any prompt) are compared. Each run in `--json` carries `after_prompt`. Required-check freshness in `verify` is unchanged.
+- A prompt is labelled in the timeline by its first non-empty line, not by the first Markdown heading anywhere in it. A prompt that starts with a plain title line and has `##` headings further down was labelled by the first heading ("AgentLedger"), which told a reviewer nothing.
+
 ## 1.3.1 - 2026-12-10
 
 Better handover packets and fewer warnings that mean nothing, from the real handover test on a RecordFlow task and the RecordFlow Desktop orchestrator's review. No change to the snapshot file format (schema stays 0.2.0).
