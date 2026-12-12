@@ -4,7 +4,13 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
-Nothing yet.
+Report-format fixes found by the RecordFlow Desktop orchestrator in real rounds (C0118, C0119, C0121). No change to the snapshot file format.
+
+- A Files line that ends with a full stop, comma or semicolon after its note, such as `- modified: src/a.py (why).`, now names the path `src/a.py`. Before, the whole text counted as the path, so the file was reported as unreported and the claim as contradicted. `report check` also warns when a claimed path still holds a note or punctuation.
+- A command line whose run id is on the next physical line: `report check` now prints the line numbers, lists a repeated line once and says "the run id is on the next line; put it on the same line", and `verify` says the line holds only a run id.
+- `task verdict --strict` and the verdict warnings now say to add `--base` with the task's base commit when the work is committed (HEAD equals the work and shows no changes), not `--base main`.
+- `report check` names headings it does not recognise ("Headings not recognised"): the lines under them are read as unverified claims.
+- New tests: the output of `report template` goes through `task closeout` and is corroborated; committed work with three report imports and an older diff is closed out with `task closeout`.
 
 ## 1.4.0 - 2026-12-12
 

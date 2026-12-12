@@ -69,7 +69,10 @@ def _is_external_path(raw: str) -> bool:
 
 
 def _strip_trailing_note(text: str) -> str:
-    return _TRAILING_NOTE_RE.sub("", text).strip()
+    """Drop a closing "(note)" and any full stop, comma or semicolon around it: "path (why)." names the path."""
+    text = text.strip().rstrip(".,;").rstrip()
+    text = _TRAILING_NOTE_RE.sub("", text).strip()
+    return text.rstrip(".,;").rstrip()
 
 
 def _path_key(path: str) -> str:
@@ -307,6 +310,31 @@ FILES_SECTION_HELP = (
 )
 
 
+def _is_known_heading(heading: str) -> bool:
+    h = heading.strip()
+    return bool(
+        _FILES_HEADING_RE.match(h)
+        or _PLAIN_SECTION_RE.match(h)
+        or _COMMAND_SECTION_RE.match(h)
+        or re.match(r"^(executor\s+)?report\b|^summary\b|^notes?\b", h, re.IGNORECASE)
+    )
+
+
+def _uncited_line_details(text: str, claims: list[str]) -> list[dict[str, Any]]:
+    """Where each uncited command line is (1-based line numbers) and whether a run id sits alone on the line after it."""
+    lines = text.splitlines()
+    details: list[dict[str, Any]] = []
+    for claim in dict.fromkeys(claims):
+        numbers = [i + 1 for i, line in enumerate(lines) if line.strip() == claim]
+        next_line = False
+        for number in numbers:
+            nxt = next((ln.strip() for ln in lines[number:] if ln.strip()), "")
+            if re.match(r"^[-*+]?\s*\[run-\d{4,}\]", nxt):
+                next_line = True
+        details.append({"claim": claim, "lines": numbers, "run_id_on_next_line": next_line})
+    return details
+
+
 def check_report_text(text: str) -> dict[str, Any]:
     """Dry run of the report parser, for ``report check``: what was found, what was ignored, what to fix."""
     parsed = parse_report(text)
@@ -319,10 +347,20 @@ def check_report_text(text: str) -> dict[str, Any]:
         problems.append(
             f"{len(parsed['skipped_file_lines'])} line(s) in the Files section were not understood and would be ignored. " + FILES_SECTION_HELP
         )
+    uncited_lines = _uncited_line_details(text, uncited)
     if uncited:
         problems.append(
             f"{len(uncited)} command or test line(s) cite no run id; run the command with `agentledger run` and end the line with [run-NNNN]"
         )
+    if any(item["run_id_on_next_line"] for item in uncited_lines):
+        problems.append("a run id stands alone on the line after its command; put the run id at the end of the same line as the command")
+    odd = [f["path"] for f in parsed["claimed_files"] if " (" in f["path"] or f["path"].endswith(("(", ")", ".", ",", ";"))]
+    if odd:
+        problems.append(
+            f"{len(odd)} file path(s) look like they include a note or punctuation ({odd[0]}); "
+            "end the line with the path, or with a note in parentheses, and no other text"
+        )
+    unrecognised = [h for h in parsed["headings"] if not _is_known_heading(h)]
     return {
         "headings": parsed["headings"],
         "files_section_found": parsed["claims_parsed"],
@@ -331,6 +369,8 @@ def check_report_text(text: str) -> dict[str, Any]:
         "skipped_file_lines": parsed["skipped_file_lines"],
         "run_ids": run_ids,
         "uncited_command_claims": uncited,
+        "uncited_command_lines": uncited_lines,
+        "unrecognised_headings": unrecognised,
         "problems": problems,
     }
 
@@ -452,7 +492,8 @@ def _evaluate_command_claims(
                 entry.update(
                     status="contradicted",
                     format_mismatch=True,
-                    detail="the claim does not start with the command the cited run recorded: " + " ".join(argv)
+                    detail=("the line holds only a run id; put it at the end of the same line as the command, not on the next line. " if not claim_text else "")
+                    + "the claim does not start with the command the cited run recorded: " + " ".join(argv)
                     + (" (the command appears later in the line: move it to the start and put the prose after the run id)" if later else "")
                     + " (start the line with the command exactly as it was run, quotes aside, and cite one command per line)",
                 )
