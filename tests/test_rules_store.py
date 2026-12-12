@@ -137,10 +137,11 @@ class PointerTests(unittest.TestCase):
             entry = next(e for e in rs.list_entries(store_of(repo)) if (e.get("heading") or "").startswith("Ledger commands"))
             self.assertEqual(entry["tool_version"], "1.3.1")
             self.assertEqual(entry["kind"], "syntax")
-            codes = [f["code"] for f in rs.check(store_of(repo), repo)["flags"]]
-            self.assertNotIn("old_syntax", codes)
             old = rs.VERSION
             try:
+                rs.VERSION = "1.3.1"
+                codes = [f["code"] for f in rs.check(store_of(repo), repo)["flags"]]
+                self.assertNotIn("old_syntax", codes)
                 rs.VERSION = "9.9.9"
                 codes = [f["code"] for f in rs.check(store_of(repo), repo)["flags"]]
             finally:

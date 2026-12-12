@@ -4,6 +4,14 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.4.0 - 2026-12-12
+
+Closing the loop between the executor, the owner and a replacement orchestrator, from the handover experiment on a RecordFlow task (a fresh orchestrator with only the packet) and the review by the RecordFlow Desktop orchestrator, who also supplied his real rules files for the rules store. No change to the snapshot file format (schema stays 0.2.0). New files in the store: `rules.jsonl` (the rules store); nothing existing is rewritten.
+
+A built-in guide for any model:
+
 - New `guide [orchestrator|executor|reviewer|owner]`: prints the workflow for that role from text inside the package (no skill files, no repository needed), including eleven cold-start questions to ask the owner, the exact commands in order, who runs what, and the pitfalls seen in practice (prompt as a file, one `--allowed` list, prompt 2 on the same task, no guessed flags). The delegate procedure carries the same questions. A test parses every command line in the guides against the real command line.
 
 Closeout and handover readiness:
@@ -40,6 +48,11 @@ Stale runs and prompt labels:
 
 - `task show --workspace` no longer calls every run of a task "workspace CHANGED" once a fix pass exists. A run recorded under an earlier prompt is marked "recorded under an earlier prompt: not compared with the workspace"; only the latest prompt's runs (and runs before any prompt) are compared. Each run in `--json` carries `after_prompt`. Required-check freshness in `verify` is unchanged.
 - A prompt is labelled in the timeline by its first non-empty line, not by the first Markdown heading anywhere in it. A prompt that starts with a plain title line and has `##` headings further down was labelled by the first heading ("AgentLedger"), which told a reviewer nothing.
+
+### Known limits
+
+Unchanged from 1.0.0 (`docs/LIMITS.md`). The ledger still cannot see GitHub (pull requests, CI, merges): a merge or a CI result is known only if someone records it with `task close` (`--commit`, `--ci`) or a note. The rules store records where rules live and what a few typed rules say; it does not understand rule text, and `rules check` reports problems without deciding anything.
+
 
 ## 1.3.1 - 2026-12-10
 
