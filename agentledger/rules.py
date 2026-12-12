@@ -659,16 +659,19 @@ def packet_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
             reason = f" Reason: {e['reason']}" if e.get("reason") else ""
             lines.append(f"  - [{e['id']}] {e['kind']}, for {e['scope']}: {e['text']}{reason} (recorded by {e['by']} on {_day(e.get('at'))})")
     if pointers:
-        lines.append("- Rule files, as an index (names, sizes and the commit they were recorded at; the text is in the files, which the owner has):")
-        for kind in KINDS:
-            group = [e for e in pointers if e["kind"] == kind]
-            if group:
-                parts = []
-                for e in group:
-                    snap = e.get("snap") or {}
-                    size = f"{len(snap.get('files') or {})} files" if snap.get("dir") else _human_size(snap.get("size", 0))
-                    parts.append(f"{_label(e)} ({size}, recorded at {snap.get('commit', 'unknown')} on {_day(e.get('confirmed_at'))})")
-                lines.append(f"  - {kind}: " + "; ".join(parts))
+        lines.append("- Rule files, as an index (one line per file: size, the commit it was recorded at, and the parts recorded by kind; the text is in the files, which the owner has):")
+        by_path: dict[str, list[dict[str, Any]]] = {}
+        for e in pointers:
+            by_path.setdefault(e["path"], []).append(e)
+        for path, group in by_path.items():
+            snap = group[-1].get("snap") or {}
+            size = f"{len(snap.get('files') or {})} files" if snap.get("dir") else _human_size(snap.get("size", 0))
+            parts = []
+            for kind in KINDS:
+                names = [e.get("heading") or "whole file" for e in group if e["kind"] == kind]
+                if names:
+                    parts.append(f"{kind}: {', '.join(names)}")
+            lines.append(f"  - {path} ({size}, recorded at {snap.get('commit', 'unknown')} on {_day(group[-1].get('confirmed_at'))}) - " + "; ".join(parts))
         lines.append("- Ask the owner for those files before you continue. If the copy you are given is another version than the commit shown, say so.")
     if proposed:
         lines.append(f"- {len(proposed)} proposed rule entries are NOT rules yet (nobody confirmed them): {', '.join(e['id'] for e in proposed[:10])}{' ...' if len(proposed) > 10 else ''}.")
@@ -681,3 +684,11 @@ def packet_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
             count = len(result["flags"])
             lines.append(f"- rules check: {count} flag{'s' if count != 1 else ''}." + (" Run `python -m agentledger rules check` to see them; a flagged rule may be out of date." if count else ""))
     return lines
+
+
+def has_confirmed(store_dir: Path) -> bool:
+    return bool(filter_entries(list_entries(store_dir), status="confirmed"))
+
+
+def pointer_paths(store_dir: Path) -> list[str]:
+    return sorted({e["path"] for e in filter_entries(list_entries(store_dir), status="confirmed") if e["type"] == "pointer"})

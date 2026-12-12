@@ -20,6 +20,7 @@ from agentledger.runs import (
 )
 from agentledger.closeout import NEXT_STEPS_HEADER, closeout, report_template
 from agentledger import rules as rules_store
+from agentledger.project import DEFAULT_CLOSED_SHOWN, build_project_handoff
 from agentledger.guide import TOPICS as GUIDE_TOPICS, guide_text
 from agentledger.snapshot import GitError
 from agentledger.store import (
@@ -265,6 +266,15 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_options(p_export, suppress_defaults=True)
     p_export.add_argument("task_id", help="Task ID (e.g. TASK-0001)")
     p_export.add_argument("--out", default=None, help="Output zip file path")
+
+    # project ...
+    project_parser = subparsers.add_parser("project", help="Whole-repository views of the ledger.")
+    _add_common_options(project_parser, suppress_defaults=True)
+    project_sub = project_parser.add_subparsers(dest="project_command", required=True)
+    p_project_handoff = project_sub.add_parser("handoff", help="One page about every task and the standing rules, for a replacement orchestrator (generated now; do not commit it)")
+    _add_common_options(p_project_handoff, suppress_defaults=True)
+    p_project_handoff.add_argument("--out", default=None, help="Write to this file (UTF-8) instead of printing")
+    p_project_handoff.add_argument("--closed", type=int, default=DEFAULT_CLOSED_SHOWN, metavar="N", help="How many closed tasks to list, newest first (default %(default)s)")
 
     # rules ...
     rules_parser = subparsers.add_parser("rules", help="Name the files that hold the owner's standing rules (shown in every handoff packet).")
@@ -563,6 +573,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         store_dir = resolve_store_dir(args.repo, args.store)
+
+        if args.command == "project":
+            text = build_project_handoff(store_dir, args.repo, closed_shown=max(args.closed, 0))
+            if args.out:
+                out_path = Path(args.out)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(text.encode("utf-8"))
+                print(f"Wrote {out_path} ({len(text.encode('utf-8'))} bytes)")
+            else:
+                _print_utf8(text)
+            print(SENSITIVE_DATA_NOTICE, file=sys.stderr)
+            return 0
 
         if args.command == "rules":
             if args.rules_command == "set":
