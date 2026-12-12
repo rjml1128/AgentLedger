@@ -1118,6 +1118,13 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         if verifications
         else None
     )
+    prompt_before_run: dict[str, int | None] = {}
+    current_prompt: int | None = None
+    for e in events:
+        if e.get("type") == "prompt_recorded":
+            current_prompt = e["data"].get("prompt_number")
+        elif e.get("type") == "command_run":
+            prompt_before_run[e["data"]["run_id"]] = current_prompt
     closures = [e for e in events if e.get("type") == "task_closed"]
     latest_closure = (
         {**closures[-1]["data"], "seq": closures[-1]["seq"], "at": closures[-1]["at"], "actor": closures[-1].get("actor"), "provenance": closures[-1]["provenance"]}
@@ -1193,6 +1200,7 @@ def show_task(store_dir: Path, *, task_id: str) -> dict[str, Any]:
         "diffs": diffs,
         "runs": [
             {
+                "after_prompt": prompt_before_run.get(e["data"]["run_id"]),
                 "run_id": e["data"]["run_id"],
                 "argv": e["data"]["argv"],
                 "exit_code": e["data"]["exit_code"],
