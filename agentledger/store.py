@@ -1277,7 +1277,12 @@ def verdict_warnings(events: list[dict[str, Any]], verdict: str, note: str | Non
     if verification is None or verification < report:
         warnings.append(f"the latest report has not been verified (run: python -m agentledger verify {task_id})")
     if diff is None or diff < report:
-        warnings.append(f"no diff has been captured since the latest report (run: python -m agentledger diff {task_id}; add --base main if the work is committed)")
+        created = [e for e in events if e.get("type") == "task_created"]
+        base = (created[0].get("data", {}).get("base_commit") if created else None) or "the task's base commit"
+        warnings.append(
+            f"no diff has been captured since the latest report (run: python -m agentledger diff {task_id}; "
+            f"if the work is committed, HEAD equals the work and shows no changes, so add --base {base})"
+        )
     if verdict == "accepted" and verification is not None and not (note or "").strip():
         latest = [e for e in events if e.get("type") == "verification_recorded" and e["seq"] == verification][0]
         ceiling = latest.get("data", {}).get("mechanical_ceiling")

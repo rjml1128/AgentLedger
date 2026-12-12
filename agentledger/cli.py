@@ -534,7 +534,12 @@ def _report_check_lines(res: dict) -> list[str]:
     lines.append("Run ids cited: " + (", ".join(res["run_ids"]) if res["run_ids"] else "(none)"))
     if res["uncited_command_claims"]:
         lines.append(f"Command or test lines with no run id: {len(res['uncited_command_claims'])}")
-        lines += [f"  - {item}" for item in res["uncited_command_claims"]]
+        for item in res.get("uncited_command_lines") or []:
+            where = ("line " + ", ".join(str(n) for n in item["lines"]) + ": ") if item["lines"] else ""
+            hint = " (the run id is on the next line; put it on the same line)" if item["run_id_on_next_line"] else ""
+            lines.append(f"  - {where}{item['claim']}{hint}")
+    if res.get("unrecognised_headings"):
+        lines.append("Headings not recognised (their lines are read as unverified claims, not as part of the section above): " + ", ".join(res["unrecognised_headings"]))
     if res["problems"]:
         lines.append("Problems:")
         lines += [f"  - {item}" for item in res["problems"]]
