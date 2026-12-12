@@ -31,6 +31,11 @@ Rules store (requested by the RecordFlow Desktop orchestrator after reading his 
 - New `rules check`: only reports. Flags a pointer whose file is missing, empty or changed since it was recorded, a heading that is gone, a folder with new or removed files, claims older than 90 days (`--max-age-days`), duplicate topics, a claim naming a path or AgentLedger command that no longer exists, syntax entries written for an older AgentLedger version, and secret-looking text in claims or pointed files. It prints the files to give a new orchestrator.
 - Every handoff packet prints claims in full with who recorded them and when, the pointers as an index with each file's size and the commit it was recorded at, a line for proposals that are not rules yet, and `rules check: N flags`. A packet with no store entries is unchanged.
 
+Project handoff:
+
+- New `project handoff [--out FILE] [--closed N]`: one page about the whole repository's ledger, generated when asked (with the time and the tool version) and not meant to be committed. It lists the repository state, the open tasks with phase and next action, what needs attention (a task merged with no verdict, no commit or no CI result, a merge with CI red, an accepted task not closed), the newest closed tasks with commit and CI, the standing rules, and which plan files (`docs/TASKS.md`, `ROADMAP.md` and the like) exist. It says plainly that the project's own plan, not the tool, decides the next step, and that nothing was checked against GitHub.
+- The rule index in a packet is now one line per file (size, the commit it was recorded at, and the recorded parts grouped by kind) instead of one entry per heading, so 23 pointers no longer fill a page. A packet no longer says "No standing rules are named" or "Found in the repository folder: AGENTS.md" when the rules store already holds confirmed entries or a pointer to that file.
+
 ## 1.3.1 - 2026-12-10
 
 Better handover packets and fewer warnings that mean nothing, from the real handover test on a RecordFlow task and the RecordFlow Desktop orchestrator's review. No change to the snapshot file format (schema stays 0.2.0).

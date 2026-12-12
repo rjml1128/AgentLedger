@@ -304,7 +304,8 @@ def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
     rules = get_rules(store_dir)
     names = list(rules["names"]) if rules else []
     outside = list(rules.get("outside") or []) if rules else []
-    found = [n for n in _RULES_FILES_IN_REPO if repo is not None and (Path(repo) / n).is_file() and n not in names]
+    covered = set(rules_store.pointer_paths(store_dir))
+    found = [n for n in _RULES_FILES_IN_REPO if repo is not None and (Path(repo) / n).is_file() and n not in names and n not in covered]
     lines: list[str] = []
     who = (rules.get("set_by") or "unknown") if rules else "unknown"
     if names:
@@ -330,7 +331,7 @@ def _rules_lines(store_dir: Path, repo: str | Path | None) -> list[str]:
         lines.append("- The files behind those names, as the owner's computer has them now: " + "; ".join(listed) + ". Attach these to the review chat.")
     if outside:
         lines.append(f"- NOT in the repository (recorded by {who}): {'; '.join(outside)}. The owner has to give you these directly; nothing in this packet or the repository contains them.")
-    if not names and not outside:
+    if not names and not outside and not rules_store.has_confirmed(store_dir):
         lines.append("- No standing rules are named in this ledger (`agentledger rules set NAME ...` records files, `--outside TEXT` records rules kept elsewhere). Ask the owner whether the project has any.")
     if found:
         lines.append(f"- Found in the repository folder: {', '.join(found)}. Ask the owner for it.")

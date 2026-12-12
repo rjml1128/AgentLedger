@@ -91,7 +91,9 @@ __QUESTIONS__
 
 10. Handing over to another orchestrator: first have the owner run the rules check, which reports rules that look out of date
     python -m agentledger rules check
-  then save the packet and attach it with the files the packet names
+  then save the page about the whole project (all tasks, the standing rules, where the plan lives)
+    python -m agentledger project handoff --out project-handoff.md
+  then save the packet of the task in progress and attach it with the files the packet names
     python -m agentledger task handoff TASK-0001 --out handoff-TASK-0001.txt
   Read the packet before you share it: it contains prompts, reports and diffs.
 """
@@ -154,6 +156,9 @@ Then look at the result yourself, and record what you saw, not just "passed"
 
 Before a handover, check that the recorded rules still match the files (it only reports; it changes nothing)
     python -m agentledger rules check
+
+For a replacement orchestrator that must take over the whole project, not one task, save the project page too (generated now; do not commit it)
+    python -m agentledger project handoff --out project-handoff.md
 
 Save the packet and attach it, with the files it lists, to the chat that reviews the work
     python -m agentledger task handoff TASK-0001 --out handoff-TASK-0001.txt
