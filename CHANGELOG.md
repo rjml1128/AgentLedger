@@ -4,6 +4,10 @@ Version 1 is defined in `project-history/architecture/V1_DEFINITION_PROPOSAL.md`
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.4.1 - 2026-12-13
+
 Report-format fixes found by the RecordFlow Desktop orchestrator in real rounds (C0118, C0119, C0121). No change to the snapshot file format.
 
 - A Files line that ends with a full stop, comma or semicolon after its note, such as `- modified: src/a.py (why).`, now names the path `src/a.py`. Before, the whole text counted as the path, so the file was reported as unreported and the claim as contradicted. `report check` also warns when a claimed path still holds a note or punctuation.
@@ -11,6 +15,10 @@ Report-format fixes found by the RecordFlow Desktop orchestrator in real rounds 
 - `task verdict --strict` and the verdict warnings now say to add `--base` with the task's base commit when the work is committed (HEAD equals the work and shows no changes), not `--base main`.
 - `report check` names headings it does not recognise ("Headings not recognised"): the lines under them are read as unverified claims.
 - New tests: the output of `report template` goes through `task closeout` and is corroborated; committed work with three report imports and an older diff is closed out with `task closeout`.
+
+### Known limits
+
+Unchanged from 1.4.0 and 1.0.0 (`docs/LIMITS.md`). The ledger still cannot see GitHub (pull requests, CI, merges): a merge or a CI result is known only if someone records it with `task close` (`--commit`, `--ci`) or a note. `report check` checks the shape of a report only, not whether its claims are true.
 
 ## 1.4.0 - 2026-12-12
 
